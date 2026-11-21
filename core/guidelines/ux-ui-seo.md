@@ -28,14 +28,19 @@ Each item is a finding unless the brief asks for it:
 - [ ] Everything in cards; centred card grids where a list, table or rows read better.
 - [ ] More than one primary (filled, accent) action per area; accent colour used for decoration rather than meaning.
 - [ ] Shadow on every surface; borders and shadows stacked to separate the same thing twice.
-- [ ] The same fade or slide on every element; motion without a job.
+- [ ] The same fade or slide on every element; motion without a job; looping pulse, shimmer or float; `transition-all`; `hover:scale`; more than one entrance on load.
 - [ ] Emoji as icons; mixed icon sets or stroke widths.
-- [ ] Filler copy: marketing tone in an app, "Welcome to …", labels that restate the heading, raw error text or codes.
-- [ ] Flat hierarchy: everything the same size and weight, or too many sizes; spacing off the spacing scale.
+- [ ] Filler copy: marketing tone in an app, "Welcome to …", labels that restate the heading, raw error text or codes, exclamation marks, hype words ("seamless", "unlock", "game-changing"), `[X]` or `123,456` placeholders, a change without its comparison ("+12%" instead of "+12% vs last month").
+- [ ] Claims, stats or testimonials the user didn't supply: remove them or confirm them with the user.
+- [ ] Flat hierarchy: everything the same size and weight, or too many sizes; spacing off the spacing scale (4px steps unless the kit says otherwise); a gap inside a group as large as the gap between groups.
+- [ ] Heavy or shouty type: weights above 600, tracked uppercase labels, figures without `tabular-nums`.
+- [ ] Nested corners that don't nest: inner radius should be outer radius minus the padding.
+- [ ] A cleanup pass that adds a trend (glass, grain, neon, bento) or changes features or content nobody asked to change.
 
 ### Before handing over
 
 - [ ] Matches the project's design brief and builds only from kit components (extended in the kit where needed).
+- [ ] Template test: swap in another product's name. If the screen still fits, the direction is too weak; push the brief's signature moment harder.
 - [ ] Every state shown: loading, empty, error, success, disabled, offline or slow; long text and long lists checked.
 - [ ] Busy states block double actions (a button can't be clicked twice; a running job shows where it is).
 - [ ] Keyboard: everything reachable, visible focus, logical order, ESC closes overlays.
