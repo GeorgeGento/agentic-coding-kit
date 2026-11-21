@@ -49,3 +49,4 @@ Many unit, fewer integration, fewest E2E.
 
 - **Node / NestJS:** Jest or Vitest + the NestJS testing module; `supertest` for HTTP/controller tests; `mongodb-memory-server` or a disposable test DB for repository/integration tests.
 - **Angular:** the project's configured runner (Jest/Vitest or Karma/Jasmine); component tests via Testing Library / component harnesses; assert signals/`computed` through their public effects; mock HTTP with `HttpTestingController`.
+- **Size, complexity and cycle limits:** the `code-guardrails` skill measures with the project's own linters and baselines today's offenders, so only new problems fail.

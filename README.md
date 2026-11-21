@@ -19,8 +19,8 @@ One source in `core/` is rendered for each tool by `deploy.py`. Works on Windows
 | `core/guidelines/languages/` | Language-specific rules (on demand): `README.md` index → one file per language (`javascript-typescript.md`, …) |
 | `core/roles/` | `lead` (your main session, loads every session); `executor`, `escalation` and the specialists `reviewer` / `security` / `tester` / `e2e` / `ui-ux` (rendered as subagents) |
 | `core/protocols/` | `hierarchy.md` (roles, briefs, the three-stage audit, worktree lifecycle; read by the Lead) · `agent-protocol.md` (the short part inlined into every agent) · `task-types.md` (feature, analyze, review, security, implement, test, refactor) · `teams.md` (multi-agent mechanics: `.team/` state, adversarial verify, dedup, stop conditions) |
-| `core/skills/` | Harness-neutral skills (`ionic-capacitor`, vendored) |
-| `core/bin/` | `heavy.py` (heavy-command queue) + `heavy_parsers.py` (output summaries) · `worktrees.py` (agent worktree list/apply/clean) · `codegraph.py` (code-only graphify graph, for orientation) · `refs.py` + `refs.example.toml` (complete whole-word usage search across repos, with cross-language links from a per-repo `refs.toml`). Python stdlib only |
+| `core/skills/` | Harness-neutral skills (`ionic-capacitor`, vendored; `code-guardrails`) |
+| `core/bin/` | `heavy.py` (heavy-command queue) + `heavy_parsers.py` (output summaries) · `worktrees.py` (agent worktree list/apply/clean) · `codegraph.py` (code-only graphify graph, for orientation) · `guardrails.py` (measure code size/complexity with the project's own linters, for the `code-guardrails` skill) · `refs.py` + `refs.example.toml` (complete whole-word usage search across repos, with cross-language links from a per-repo `refs.toml`). Python stdlib only |
 | `adapters/claude-code/` | Claude-only extras: the `/setup` skill, `bin/session_cost.py` (token use per session and agent from the local logs) |
 | `adapters/opencode/` | opencode plugin that routes heavy commands to the queue |
 | `profiles/*.toml` | Role → model defaults and `max_parallel`: `claude`, `openai` (Codex), `opencode`, `local` |
@@ -143,6 +143,7 @@ python3 ~/.agent-workflows/bin/worktrees.py check-disk    # exit 1 below min_fre
 A skill is a folder with a `SKILL.md` (frontmatter: `name`, `description`). Claude Code, Codex and opencode all read this format. **Treat every third-party skill, hook, MCP server and plugin as executable code, and review the source before enabling it** (see [dependencies-supply-chain](core/guidelines/dependencies-supply-chain.md)).
 
 - **`ionic-capacitor`** (bundled, vendored, MIT): Ionic + Capacitor patterns, dormant until an Ionic project triggers it.
+- **`code-guardrails`** (bundled): turns on size, complexity and cycle limits in any repo, measured with the project's own linters, today's offenders baselined so only new problems fail.
 - **`/setup`** (Claude Code only): installs the curated stack skills and subagents, fetched fresh from source.
   - Defaults: `angular-developer`, `frontend-design`, `webapp-testing`, `typescript-pro`, `nestjs-expert`, `caveman`, `graphify`. `caveman` is the terse-tone skill, on by default via `core/rules.md` when installed; turn it off with "stop caveman". `graphify` builds a queryable knowledge graph of a folder, used for orientation; `refs.py` (not the graph) answers "what does changing X touch".
   - Opt-in catalog (`/setup --list`): React, Vue, JS, Electron, Flutter, quality reviewers, and more.
@@ -169,3 +170,7 @@ A skill is a folder with a `SKILL.md` (frontmatter: `name`, `description`). Clau
 ## Editing
 
 Edit files in `core/` (or `adapters/`, `profiles/`), run `python -m unittest discover tests`, record the change as a fragment in `changes/<yyyy>/<mm>/`, then re-deploy. Keep `core/rules.md` lean: put deep, situational rules in `core/guidelines/` or `core/protocols/` and let the router point to them. Rules for working *on* this repo are in [`CLAUDE.md`](CLAUDE.md).
+
+## License
+
+[MIT](LICENSE). Use, copy and adapt freely; keep the copyright notice in copies. Vendored skills keep their own licenses (`core/skills/ionic-capacitor/UPSTREAM-LICENSE`).
