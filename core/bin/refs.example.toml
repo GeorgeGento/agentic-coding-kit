@@ -1,0 +1,46 @@
+# Example refs.toml: copy to a repo root and keep only what fits. Every entry is an
+# EXAMPLE of a common stack-neutral convention, not a default; refs ships no built-in links.
+# Format and semantics: the header of refs.py. Validate with `python refs.py check`.
+
+# Checked-in copies or generated code that would only add noise (repo-relative).
+exclude = ["vendor", "src/generated"]
+
+# Example: an RPC or command name that is a snake_case function in the backend, a kebab-case
+# permission or route in config, and a string in the frontend (Tauri `invoke('plugin|name')`,
+# Electron IPC channels and gRPC method names follow the same shape).
+[[link]]
+name = "rpc-command"
+[[link.side]]
+form = "snake"
+pattern = 'fn {name}\b'
+[[link.side]]
+form = "kebab"
+pattern = '(allow|deny)-{name}'
+
+# Example: a field written snake_case in one language and camelCase in JSON or another one.
+[[link]]
+name = "field-case"
+[[link.side]]
+form = "snake"
+[[link.side]]
+form = "camel"
+
+# Example: a schema file name (`order-line.schema.json`) and the type generated from it
+# (`OrderLine`). No pattern, so every use of either spelling counts.
+[[link]]
+name = "schema-type"
+[[link.side]]
+form = "kebab"
+pattern = '{name}\.schema\.json|:{name}\.v\d+'
+[[link.side]]
+form = "pascal"
+
+# Example: a config key (`app.pageSize`) needs no link: the plain search matches the exact
+# string everywhere. Add a link only when the key also exists as an identifier, for example
+# a camelCase option (`pageSize`) with a snake_case environment variable (`page_size`).
+[[link]]
+name = "config-key-identifier"
+[[link.side]]
+form = "camel"
+[[link.side]]
+form = "snake"

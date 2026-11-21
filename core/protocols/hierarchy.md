@@ -39,7 +39,7 @@ Every delegation is a self-contained brief. The receiver has no other context.
 GOAL:        one sentence: the outcome, not the steps
 SCOPE:       files/dirs you may touch; anything outside requires escalation
 CONTEXT:     decisions, pasted excerpts, guidelines that apply,
-             the `graphify affected` list for changed symbols when a graph exists
+             the `refs.py` file list for changed symbols
 PATTERNS:    the project's "Patterns to follow" lines for this area + the canonical files to copy (file:line);
              no second way, no invented pattern: escalate if none fits
 ACCEPTANCE:  verifiable checks, e.g. "tests X pass", "endpoint returns 404 on missing id"

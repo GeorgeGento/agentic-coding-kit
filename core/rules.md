@@ -46,7 +46,7 @@ The user's own memory lives in `{{MEMORY_DIR}}`. It is shared by every tool and 
 | Planning, workflow, TODO/docs upkeep, reviews | [`guidelines/workflow.md`](guidelines/workflow.md) |
 | Writing or running tests | [`guidelines/testing.md`](guidelines/testing.md) |
 | Any code touching data, loops, queries, I/O, or the frontend | [`guidelines/performance.md`](guidelines/performance.md) |
-| Understanding a large or unfamiliar codebase, the blast radius of a change, briefing agents without exploration | [`guidelines/codebase-graph.md`](guidelines/codebase-graph.md) |
+| What a change touches (usages, blast radius); orienting in a large or unfamiliar codebase | [`guidelines/navigating-code.md`](guidelines/navigating-code.md) |
 | Reviewing, auditing, or testing a change (severity scale, OWASP/ASVS, WCAG, test design) | [`guidelines/review-standards.md`](guidelines/review-standards.md) |
 | A failing test, a bug, or unexpected behavior | [`guidelines/debugging.md`](guidelines/debugging.md) |
 | Spawning executors/specialists, worktrees, `max_parallel` | [`protocols/hierarchy.md`](protocols/hierarchy.md) |

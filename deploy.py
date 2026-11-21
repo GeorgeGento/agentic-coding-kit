@@ -54,7 +54,8 @@ PROFILES_DIR = REPO_ROOT / "profiles"
 RULES_FILE = CORE / "rules.md"
 AGENT_PROTOCOL = CORE / "protocols" / "agent-protocol.md"
 # Deployed together to ~/.agent-workflows/bin/ (heavy.py imports heavy_parsers).
-BIN_SCRIPTS = ("heavy.py", "heavy_parsers.py", "worktrees.py")
+BIN_SCRIPTS = ("heavy.py", "heavy_parsers.py", "worktrees.py", "codegraph.py",
+               "refs.py", "refs.example.toml")
 
 # core/ dirs the repo fully owns -> replaced wholesale at <target>/<name>.
 OWNED_DIRS = ("guidelines", "roles", "protocols")

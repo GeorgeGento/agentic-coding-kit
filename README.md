@@ -15,12 +15,12 @@ One source in `core/` is rendered for each tool by `deploy.py`. Works on Windows
 | Path | What |
 | --- | --- |
 | `core/rules.md` | Global always-on rules + the "when to read what" router. Rendered as `CLAUDE.md` / `AGENTS.md` |
-| `core/guidelines/` | Topic rules: coding-standards (loads every session), plus workflow, testing, performance, debugging, review-standards, codebase-graph, design-directions, motion-3d, ui-testing-platforms, git-and-versioning, security-privacy-logging, dependencies-supply-chain, angular-frontend, backend-nodejs, library-design, ux-ui-seo (on demand; their must-dos are a checklist in `rules.md`) |
+| `core/guidelines/` | Topic rules: coding-standards (loads every session), plus workflow, testing, performance, debugging, review-standards, navigating-code, design-directions, motion-3d, ui-testing-platforms, git-and-versioning, security-privacy-logging, dependencies-supply-chain, angular-frontend, backend-nodejs, library-design, ux-ui-seo (on demand; their must-dos are a checklist in `rules.md`) |
 | `core/guidelines/languages/` | Language-specific rules (on demand): `README.md` index → one file per language (`javascript-typescript.md`, …) |
 | `core/roles/` | `lead` (your main session, loads every session); `executor`, `escalation` and the specialists `reviewer` / `security` / `tester` / `e2e` / `ui-ux` (rendered as subagents) |
 | `core/protocols/` | `hierarchy.md` (roles, briefs, the three-stage audit, worktree lifecycle; read by the Lead) · `agent-protocol.md` (the short part inlined into every agent) · `task-types.md` (feature, analyze, review, security, implement, test, refactor) · `teams.md` (multi-agent mechanics: `.team/` state, adversarial verify, dedup, stop conditions) |
 | `core/skills/` | Harness-neutral skills (`ionic-capacitor`, vendored) |
-| `core/bin/` | `heavy.py` (heavy-command queue) + `heavy_parsers.py` (output summaries) · `worktrees.py` (agent worktree list/apply/clean). Python stdlib only |
+| `core/bin/` | `heavy.py` (heavy-command queue) + `heavy_parsers.py` (output summaries) · `worktrees.py` (agent worktree list/apply/clean) · `codegraph.py` (code-only graphify graph, for orientation) · `refs.py` + `refs.example.toml` (complete whole-word usage search across repos, with cross-language links from a per-repo `refs.toml`). Python stdlib only |
 | `adapters/claude-code/` | Claude-only extras: the `/setup` skill, `bin/session_cost.py` (token use per session and agent from the local logs) |
 | `adapters/opencode/` | opencode plugin that routes heavy commands to the queue |
 | `profiles/*.toml` | Role → model defaults and `max_parallel`: `claude`, `openai` (Codex), `opencode`, `local` |
@@ -117,6 +117,15 @@ python ~/.agent-workflows/bin/session_cost.py --session <id> --json
 
 Per session and per agent: turns, the first call's context size (the fixed cost every session pays), fresh input, cache writes and reads, output, one comparable "input-equivalent" number weighted by API price ratios, and which tools' results filled the context. It reads the local logs only; use it before and after a rule change to see whether it helped.
 
+## Finding usages
+
+```
+python3 ~/.agent-workflows/bin/refs.py <name> [--repo <path>]... [--exclude <path>]... [--json] [--max N]
+python3 ~/.agent-workflows/bin/refs.py check [--repo <path>]...   # validate refs.toml
+```
+
+Whole-word, every language, `.gitignore` honoured (`rg` when installed, else `git grep`). Cross-language links (snake/camel/kebab/pascal spellings, command names, schema to generated type) come from a `refs.toml` at each repo root; copy `refs.example.toml` and see `guidelines/navigating-code.md`.
+
 ## Agent worktrees
 
 ```sh
@@ -135,7 +144,7 @@ A skill is a folder with a `SKILL.md` (frontmatter: `name`, `description`). Clau
 
 - **`ionic-capacitor`** (bundled, vendored, MIT): Ionic + Capacitor patterns, dormant until an Ionic project triggers it.
 - **`/setup`** (Claude Code only): installs the curated stack skills and subagents, fetched fresh from source.
-  - Defaults: `angular-developer`, `frontend-design`, `webapp-testing`, `typescript-pro`, `nestjs-expert`, `caveman`, `graphify`. `caveman` is the terse-tone skill, on by default via `core/rules.md` when installed; turn it off with "stop caveman". `graphify` builds a queryable knowledge graph of a folder.
+  - Defaults: `angular-developer`, `frontend-design`, `webapp-testing`, `typescript-pro`, `nestjs-expert`, `caveman`, `graphify`. `caveman` is the terse-tone skill, on by default via `core/rules.md` when installed; turn it off with "stop caveman". `graphify` builds a queryable knowledge graph of a folder, used for orientation; `refs.py` (not the graph) answers "what does changing X touch".
   - Opt-in catalog (`/setup --list`): React, Vue, JS, Electron, Flutter, quality reviewers, and more.
 
 ```sh
