@@ -26,7 +26,7 @@ Each item is a finding unless the brief asks for it:
 - [ ] Gradient backgrounds, gradient text, or glow on more than the one signature element.
 - [ ] Font, colour, radius or shadow that is not a design-system token (scattered one-off values).
 - [ ] Everything in cards; centred card grids where a list, table or rows read better.
-- [ ] More than one primary (filled, accent) action per area; accent colour used for decoration rather than meaning.
+- [ ] More than one primary (filled, accent) action per area; any colour used for decoration rather than one meaning from the brief (action, live state, status, neutral).
 - [ ] Shadow on every surface; borders and shadows stacked to separate the same thing twice.
 - [ ] The same fade or slide on every element; motion without a job; looping pulse, shimmer or float; `transition-all`; `hover:scale`; more than one entrance on load.
 - [ ] Emoji as icons; mixed icon sets or stroke widths.
