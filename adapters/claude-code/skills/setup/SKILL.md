@@ -50,6 +50,8 @@ Lean defaults (✅) cover the Angular + NestJS + TypeScript stack; everything el
 | `frontend-design` | skill | `anthropics/skills` (official) | ✅ |
 | `webapp-testing` | skill | `anthropics/skills` (official) | ✅ |
 | `theme-factory` | skill | `anthropics/skills` (official) | — |
+| `modern-web-guidance` | skill | `GoogleChrome/modern-web-guidance` (official, Apache-2.0, pinned) | ✅ |
+| `chrome-extensions` | skill | `GoogleChrome/modern-web-guidance` (official, Apache-2.0, pinned) | — |
 | `gsap-skills` | skill bundle (8) | `greensock/gsap-skills` (official, MIT) | — |
 | `threejs-skills` | skill bundle (13) | `CloudAI-X/threejs-skills` (MIT) | — |
 | `typescript-pro` | skill | `Jeffallan/claude-skills` | ✅ |
@@ -72,6 +74,8 @@ Lean defaults (✅) cover the Angular + NestJS + TypeScript stack; everything el
 - **skills** are git-fetched into `~/.claude/skills/<name>/`.
 - **agents** are Claude Code *subagents* — a single `.md` placed in `~/.claude/agents/<name>.md`, spawned as role-specialized reviewers/builders (e.g. as extra reviewers in multi-agent review/security tasks; the repo's own `executor`/`escalation`/specialist agents come from `deploy.py`).
 - **skill bundles** (`gsap-skills`, `threejs-skills`) install each of their skills as its own folder. Every installed skill's description loads into every session (~650 tokens for GSAP, ~930 for three.js), so recommend installing them into the project that uses them: `--only threejs-skills --target <project>/.claude/skills`.
+- **pinned** entries (`ref` in the catalog) install a fixed commit, not the branch tip. Bump the sha by hand once a newer release is at least 14 days old.
+- **overlays**: `overlays/<name>.md` replaces that skill's upstream `SKILL.md` (kept as `UPSTREAM-SKILL.md`). `modern-web-guidance` uses one so it reads its bundled guides offline instead of running `npx …@latest` on every query.
 - **graphify** is a Python package — `/setup` runs `pip install --upgrade graphifyy` + `graphify install`.
 - **Bundled in the config repo** (deployed by `deploy.py`, no catalog entry): `setup`, the `executor`/`escalation`/`reviewer`/`security`/`tester`/`e2e`/`ui-ux` role agents, and `ionic-capacitor` (vendored, MIT — upstream is dormant so the repo copy is the source of truth).
 

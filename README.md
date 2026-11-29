@@ -145,7 +145,7 @@ A skill is a folder with a `SKILL.md` (frontmatter: `name`, `description`). Clau
 - **`ionic-capacitor`** (bundled, vendored, MIT): Ionic + Capacitor patterns, dormant until an Ionic project triggers it.
 - **`code-guardrails`** (bundled): turns on size, complexity and cycle limits in any repo, measured with the project's own linters, today's offenders baselined so only new problems fail.
 - **`/setup`** (Claude Code only): installs the curated stack skills and subagents, fetched fresh from source.
-  - Defaults: `angular-developer`, `frontend-design`, `webapp-testing`, `typescript-pro`, `nestjs-expert`, `caveman`, `graphify`. `caveman` is the terse-tone skill, on by default via `core/rules.md` when installed; turn it off with "stop caveman". `graphify` builds a queryable knowledge graph of a folder, used for orientation; `refs.py` (not the graph) answers "what does changing X touch".
+  - Defaults: `angular-developer`, `frontend-design`, `webapp-testing`, `modern-web-guidance`, `typescript-pro`, `nestjs-expert`, `caveman`, `graphify`. `modern-web-guidance` (Google Chrome, pinned) holds the web-platform guides, read offline; `chrome-extensions` from the same repo is opt-in. `caveman` is the terse-tone skill, on by default via `core/rules.md` when installed; turn it off with "stop caveman". `graphify` builds a queryable knowledge graph of a folder, used for orientation; `refs.py` (not the graph) answers "what does changing X touch".
   - Opt-in catalog (`/setup --list`): React, Vue, JS, Electron, Flutter, quality reviewers, and more.
 
 ```sh

@@ -67,11 +67,12 @@ Each item is a finding unless the brief asks for it:
 
 ## Modals / dialogs (every modal)
 
-- **Full-viewport overlay** with no gaps and no horizontal scroll: `fixed inset-0` + a `z-index` above any sticky/fixed header, plus `overflow-y-auto` when taller than the screen. The modal must live at the component-tree root or be portalled to `body`.
-- **Click outside to close:** backdrop click closes; `stopPropagation` on the inner panel.
-- **ESC closes** (only the topmost when stacked).
-- **Body scroll lock** while open (restore on close).
-- Prefer a shared modal component / utility so every modal gets this behaviour for free.
+- **Native `<dialog>` opened with `showModal()`.** The top layer puts it above any sticky/fixed header with no `z-index` or portal; the page goes inert; focus containment, ESC (topmost only when stacked) and focus return to the opener are built in. Don't add `role="dialog"`, `aria-modal`, a focus trap or an ESC handler. Name it with `aria-labelledby`.
+- **Click outside to close:** `closedby="any"`, plus the click-on-backdrop fallback for browsers without `closedby` (Safari). Keep a visible close button.
+- **No page scroll behind it:** `overscroll-behavior: contain` on `dialog:modal` and on `dialog::backdrop`, with `overflow: hidden` on the backdrop. Never lock scroll with `overflow: hidden` or `position: fixed` on `html`/`body` (layout shift, scroll jump, broken `position: sticky`).
+- **Taller than the screen:** the dialog scrolls itself (its default `overflow: auto` + a `max-block-size`); no horizontal scroll.
+- **Doesn't block the page** (find bar, inspector): `<dialog popover>`. Menus, tooltips and toasts are not dialogs: a semantic element with `popover`.
+- Prefer a shared modal component / utility so every modal gets this behaviour for free. Code and fallbacks: the `modern-web-guidance` skill when installed (`dialog`, `light-dismiss-a-dialog`, `prevent-page-scroll-under-modal-dialog`).
 
 ## Admin tables — row click
 

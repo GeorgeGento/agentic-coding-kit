@@ -64,6 +64,13 @@ Tailwind 4 needs a PostCSS config, or all directives pass through unprocessed an
 
 No `tailwind.config.js` — Tailwind 4 uses CSS `@theme` blocks.
 
+## Web platform features
+
+- **Prefer the platform** (`<dialog>`, `popover`, anchor positioning, container queries, view transitions, scroll-driven animations) over hand-rolled JS or a UI library. Before building one, read the matching guide in the `modern-web-guidance` skill when installed.
+- **Browser support default:** Baseline Widely available features need no fallback; anything newer ships with the guide's fallback. A project's own `CLAUDE.md`/`AGENTS.md` browser policy overrides this.
+- Attributes the compiler doesn't know: `[attr.popover]`, `[attr.commandfor]`, `[attr.closedby]`. Imperative calls (`showModal()`, `showPopover()`) go through `viewChild()`, not `document.querySelector`.
+- `:root` rules and `@starting-style` blocks that must stay global live in the global stylesheet, not in emulated component styles. Ids and `anchor-name`s are per component instance.
+
 ## Accessibility
 
 - Semantic HTML, ARIA where needed, and keyboard navigation for every interactive element. (More UX detail in [`ux-ui-seo.md`](ux-ui-seo.md).)

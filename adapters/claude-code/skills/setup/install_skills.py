@@ -10,6 +10,12 @@ Three install methods (`via` in the catalog):
   - "git" + kind="agent": fetches a single subagent .md file from `repo` and
     places it in ~/.claude/agents/<name>.md (Claude Code subagent, not a skill).
 
+Optional per-entry keys for git items:
+  - `ref`: a commit sha to pin to instead of the default branch tip (pick one
+    at least 14 days old; bump it by hand).
+  - an overlay file `overlays/<name>.md` next to this script replaces the
+    upstream SKILL.md, which is kept as UPSTREAM-SKILL.md.
+
 Backups of anything overwritten go to ~/.claude/.skill-backups/ — never next
 to the skill itself (a sibling `<name>.bak-*` inside skills/ shows up as a
 phantom skill in Claude Code).
@@ -42,6 +48,9 @@ except Exception:
     pass
 
 JEFFALLAN = "https://github.com/Jeffallan/claude-skills"
+MODERN_WEB = "https://github.com/GoogleChrome/modern-web-guidance"
+# v1.0.0, 2026-11-10. Newer releases wait out the 14-day cooldown.
+MODERN_WEB_REF = "4dd968349e54ca45a05dd5c818fb035c9054b022"
 VOLTAGENT = "https://github.com/VoltAgent/awesome-claude-code-subagents"
 
 # Skill/agent registry. See module docstring for the `via` methods.
@@ -58,6 +67,13 @@ CATALOG: dict[str, dict] = {
         path="skills/frontend-design", trust="official - Anthropic", group="UI/UX", default=True),
     "webapp-testing": dict(repo="https://github.com/anthropics/skills",
         path="skills/webapp-testing", trust="official - Anthropic", group="UI/UX", default=True),
+    # --- Web platform --- (offline SKILL.md overlay: no npx at runtime)
+    "modern-web-guidance": dict(repo=MODERN_WEB, ref=MODERN_WEB_REF,
+        path="skills/modern-web-guidance", trust="official - Google Chrome (Apache-2.0)",
+        group="Web platform", default=True),
+    "chrome-extensions": dict(repo=MODERN_WEB, ref=MODERN_WEB_REF,
+        path="skills/chrome-extensions", trust="official - Google Chrome (Apache-2.0)",
+        group="Web platform", default=False),
     "theme-factory": dict(repo="https://github.com/anthropics/skills",
         path="skills/theme-factory", trust="official - Anthropic", group="UI/UX", default=False),
     # --- Motion / 3D (bundles: several skills each; each description costs tokens every
@@ -115,6 +131,7 @@ CATALOG: dict[str, dict] = {
 LICENSE_NAMES = ("LICENSE", "LICENSE.md", "LICENSE.txt")
 BACKUP_DIR = Path.home() / ".claude" / ".skill-backups"
 AGENTS_DIR = Path.home() / ".claude" / "agents"
+OVERLAY_DIR = Path(__file__).resolve().parent / "overlays"
 
 
 def _stamp() -> str:
@@ -142,7 +159,33 @@ def _backup(dest: Path) -> None:
 def _source(meta: dict) -> str:
     if meta.get("via") == "pip":
         return f"pip:{meta['package']}"
-    return meta["repo"].replace("https://github.com/", "")
+    src = meta["repo"].replace("https://github.com/", "")
+    return f"{src}@{meta['ref'][:7]}" if meta.get("ref") else src
+
+
+def _checkout(repo: str, ref: str | None, sparse: str, tmp: Path) -> None:
+    """Sparse, blob-less checkout of `sparse` from `repo` at `ref` (default branch tip if None)."""
+    if not ref:
+        _git(["clone", "--depth", "1", "--filter=blob:none", "--sparse", repo, str(tmp)])
+        _git(["-C", str(tmp), "sparse-checkout", "set", sparse])
+        return
+    _git(["init", "-q", str(tmp)])
+    _git(["-C", str(tmp), "remote", "add", "origin", repo])
+    _git(["-C", str(tmp), "sparse-checkout", "set", sparse])
+    _git(["-C", str(tmp), "fetch", "--depth", "1", "--filter=blob:none", "origin", ref])
+    _git(["-C", str(tmp), "checkout", "-q", "FETCH_HEAD"])
+
+
+def _apply_overlay(name: str, dest: Path, overlay_dir: Path = OVERLAY_DIR) -> bool:
+    """Replace dest/SKILL.md with overlays/<name>.md; keep the upstream one as UPSTREAM-SKILL.md."""
+    overlay = overlay_dir / f"{name}.md"
+    if not overlay.is_file():
+        return False
+    skill = dest / "SKILL.md"
+    if skill.exists():
+        skill.replace(dest / "UPSTREAM-SKILL.md")
+    shutil.copy2(overlay, skill)
+    return True
 
 
 def print_catalog() -> None:
@@ -164,15 +207,15 @@ def install_git_item(name: str, meta: dict, target_dir: Path, dry: bool) -> bool
     is_agent = meta.get("kind") == "agent"
     dest_root = AGENTS_DIR if is_agent else target_dir
     label = "agent" if is_agent else "skill"
-    print(f"  {name:24} <- {repo} :{sub}  [{meta['trust']}] ({label})")
+    pin = f"@{meta['ref'][:7]}" if meta.get("ref") else ""
+    print(f"  {name:24} <- {repo}{pin} :{sub}  [{meta['trust']}] ({label})")
     if dry:
         return True
     tmp = Path(tempfile.mkdtemp(prefix=f"skill-{name}-"))
     try:
-        _git(["clone", "--depth", "1", "--filter=blob:none", "--sparse", repo, str(tmp)])
         # Sparse-checkout the parent dir when the target is a single file.
-        sparse = str(Path(sub).parent) if is_agent else sub
-        _git(["-C", str(tmp), "sparse-checkout", "set", sparse])
+        sparse = Path(sub).parent.as_posix() if is_agent else sub
+        _checkout(repo, meta.get("ref"), sparse, tmp)
         src = tmp / sub
         if not src.exists():
             print(f"    ! source path not found in repo: {sub}")
@@ -191,6 +234,8 @@ def install_git_item(name: str, meta: dict, target_dir: Path, dry: bool) -> bool
                 if lp.exists():
                     shutil.copy2(lp, dest / f"UPSTREAM-{lic}")
                     break
+            if _apply_overlay(name, dest):
+                print("    SKILL.md replaced by overlay (upstream kept as UPSTREAM-SKILL.md)")
         else:
             shutil.copy2(src, dest)
         return True
