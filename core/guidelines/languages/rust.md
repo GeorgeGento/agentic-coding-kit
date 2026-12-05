@@ -16,3 +16,13 @@ Fixtures that own a temp dir **and** something holding files in it (a SQLite sto
 - Locals are fine: they drop in **reverse** order, so `let env = ...; let store = env.store();` closes the store first.
 
 Then run the suite and count temp leftovers (testing guideline: tests leave no trace).
+
+## Platforms: declared, then enforced
+
+Each project states its target systems in its own instructions file (e.g. "Windows, Linux, macOS, Android; desktop-only UI exempt on Android"). When none is stated, ask before writing OS-specific code. For a multi-OS project:
+- **Logic lives in platform-free crates:** no paths, shells, OS APIs or child processes in shared logic.
+- **What differs per OS sits behind one trait or one `cfg` branch per target.** Each branch has a real implementation or returns a clear "unsupported on this system" error with a stable code. Never a Windows-only (or any single-OS) call in shared code, and never a silent no-op stub.
+- **A compile check for every declared target runs in the gate** (`cargo check --target <triple>` per crate, e.g. Linux, macOS, Android). A new crate is added to that check in the same change; its list of exceptions (crates blocked by C dependencies) only shrinks.
+- **Report honestly:** name the OS branches that compiled but could not be run on this machine.
+
+Not every crate must run everywhere: an OS-specific crate (a Windows sandbox launcher, a Job-object helper) is fine when the project declares it, sits behind the port, and the other targets get the "unsupported" branch.
