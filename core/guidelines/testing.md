@@ -44,6 +44,7 @@ Many unit, fewer integration, fewest E2E.
 - **Full suite before commit (user may skip).** When the user asks to commit, first prompt them (structured question if the harness has one): run the full suite now (recommended) or skip. If skipped, say so in the commit report.
 - **Baseline before blaming.** When a suite fails, check whether the failure already exists on HEAD (clean checkout via `git worktree add <tmp> HEAD`, never `git stash`) and report which failures pre-exist. Pre-existing failures say nothing about your change.
 - Match the project's existing test framework — don't introduce a second one.
+- **Manual checks go in a checklist file**, not only the chat, once there are more than one or two: `<yyyy-mm-dd>-<topic>.md` in the folder the user's memory names (outside every repo; ask if none is set). Per check: a checkbox, an id (A1, B2...), the step, `Expect:` and an empty `Result:` line; group by area, uncommitted changes first; end with what is known and not to test now. Link the file in the reply; update the same file as results come back; a new day or topic gets a new file.
 
 ## Stack tooling
 

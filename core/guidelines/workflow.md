@@ -36,6 +36,16 @@ For multi-step tasks, state a brief plan:
 
 Make success criteria verifiable and cover them with tests — treat tests as part of "done", not optional (see [testing](testing.md)).
 
+**Conventions need checks.** An agreed convention (where UI text lives, where files go, which pattern an area uses) is done only when it has a one-line rule in the project's `CLAUDE.md`/`AGENTS.md` **and** an automated check that fails the gate when it is broken (lint rule, spec, scan script), in the same change or both in the plan's "done when". Put the rule in every brief that touches the area. When drift turns up, fix the instance and add the missing check: builders copy neighbouring code and per-task reviews only see their own diff, so an unchecked convention drifts.
+
+## Finishing a batch
+
+- **Commit message only for verified work.** Sort each change in the batch:
+  - *I can verify it:* logic, data, wiring, text, UI I can drive in the real app or a browser. Run the tests and the real-app check, say how; then the commit message. The user doesn't have to test it.
+  - *Needs the user:* how a sound or voice feels, their hardware, accounts or keys, a judgement of look or comfort. Report "built, waiting for your test", add the check to the manual checklist (see [testing](testing.md)), and give the commit message only after they report a pass. Green automated tests never unlock this case.
+  - Docs or plan edits the user asked for need no test.
+- **Handover in the same commit.** Before the commit messages, update the status/handover file fully (Status, Resume here, next steps, open items, plan status lines) and record the batch as committed ("committed <date> (this batch)"; name the hash in the next batch from `git log`). Then run the project's docs check. Never leave a separate handover commit for afterwards.
+
 ## Review mode
 
 - While editing, keep observations brief and at the end of the response.
