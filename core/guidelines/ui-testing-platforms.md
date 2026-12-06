@@ -52,6 +52,10 @@ Playwright can't launch a Tauri webview directly. In order of preference:
 - **Screenshots without a window:** render offscreen with `ImageComposeScene(width, height) { App() }.render()` and save the image to `.output/screenshots/`. Use fixed sizes, fonts, and data so images are stable.
 - **The real window:** `./gradlew run`, then screenshot only through computer use or the user, which is slower and costs more. Use it only for checks the offscreen render can't show (native menus, tray, window chrome).
 
+## Feature map
+
+Each app keeps a **feature map**: one markdown file (e.g. `docs/feature-map.md`, or the project's own place, linked from the root README) that lists, from the user's point of view, every screen and main flow with how to reach it (route or navigation path, required login or seed data, the test id of the entry control). Agents driving the app start from it instead of exploring; without it they flail. Update it in the same change that adds, moves or removes a screen or flow, and paste the relevant rows into `e2e` and UI-check briefs.
+
 ## Every platform
 
 - Fix the inputs that make screenshots unstable: time, random seeds, animations (disable them or emulate reduced motion), network data (mock it), fonts.
