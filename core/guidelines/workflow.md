@@ -50,6 +50,12 @@ Make success criteria verifiable and cover them with tests — treat tests as pa
 
 - Before non-trivial work, read existing docs (`README*`, `CLAUDE.md`/`AGENTS.md`, other agents' rule files such as `.cursor/rules/`, `.github/copilot-instructions.md`, `.windsurfrules`, `docs/`, `.env.example`, `CHANGELOG*`) and reconcile your plan with them. This is non-destructive discovery — never ask first. If docs conflict with code, note the discrepancy rather than trusting one silently.
 - Update README / About when behavior, setup, commands, env vars, or security controls change.
+- **Documentation map: READMEs that link down.** The project's folder layout follows its stack; the map of it is what carries over. The project's own convention wins.
+  - Levels: root `README.md` (pitch, a table linking each package/app README, commands) → package or app README (what it is, install, one quickstart, a table linking its entry-point or feature READMEs) → feature README (what it does, one usage example, API table when non-trivial, related features).
+  - Link down, never up; relative links only; one home per fact, so a deeper level is linked, not copied. The agent entry file (`CLAUDE.md`/`AGENTS.md`) routes to the root map and never repeats it.
+  - Write a feature README for a new package, entry point or major feature, or one with more than ~3 options or a non-obvious usage. Skip barrels, trivial features their parent covers, and internals (those go in doc comments).
+  - Adding a feature means linking it from the nearest index README in the same change.
+  - **Gate:** a check that every README link resolves and every README is reachable from the root, so the map can't drift.
 - **Changelog = one fragment per change, never a hand-edited CHANGELOG.** Write `changes/<yyyy>/<mm>/<yyyy-mm-dd>-<slug>.md`:
   - Front matter: `packages: [...]` (or the app area), `type: feat | fix | breaking | security | internal`, and `released: <version>` once released.
   - Body: `# Title`, a few lines on what changed and why (for the people using it), and a **Changes to existing behaviour** section: each change, and what to watch after deploy (what could break, what to check). Write "None" explicitly when there are none.
@@ -58,6 +64,7 @@ Make success criteria verifiable and cover them with tests — treat tests as pa
   - A project's own convention (its `CLAUDE.md`/`AGENTS.md`, changesets, towncrier) wins. Otherwise propose this scheme.
 - **Plans live in the project**: `docs/plans/<topic>-plan.md` (or the project's own convention) — never only in a home-dir or harness-internal location. Open decisions the user must answer go in a separate `<topic>-decisions.md` linked from the plan. Finished reference docs stay at the top level of `docs/`.
 - **Keep progress docs current**: when a planned item lands and passes its checks, update its plan/progress doc in the same turn (status, date, evidence).
+- **Check verdicts live in the plan.** Each check on a planned item (a reviewer or tester pass, the test suite, a user's manual test) adds one line under that item: `check: pass (<date>, <who/what>)` or `check: fail: <why> (<date>)`. A fail stops that item until it is fixed and re-checked. A fresh session reads status from the plan alone, without re-running or re-asking.
 - **Repo markdown by default**: write specs, plans, and write-ups as markdown in the repo. Don't publish them to external page/doc services unless the user asks in that message.
 - Keep global instructions concise and high-signal. Move topic-specific rules into guideline files (as this repo does) and repeatable multi-step procedures into skills, rather than bloating `CLAUDE.md`.
 - Never put real secrets, tokens, private URLs, or production data in docs — use placeholders and synthetic examples.

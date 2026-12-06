@@ -39,15 +39,18 @@ Every delegation is a self-contained brief. The receiver has no other context.
 GOAL:        one sentence: the outcome, not the steps
 SCOPE:       files/dirs you may touch; anything outside requires escalation
 CONTEXT:     decisions, pasted excerpts, guidelines that apply,
-             the `refs.py` file list for changed symbols
+             the `refs.py` file list for changed symbols,
+             the feature README(s) covering SCOPE (start from these, don't explore)
+EXCLUDE:     optional: files/dirs/docs not to read (other modules, earlier plans, unrelated guides)
 PATTERNS:    the project's "Patterns to follow" lines for this area + the canonical files to copy (file:line);
              no second way, no invented pattern: escalate if none fits
-ACCEPTANCE:  verifiable checks, e.g. "tests X pass", "endpoint returns 404 on missing id"
+ACCEPTANCE:  verifiable checks, e.g. "tests X pass", "endpoint returns 404 on missing id";
+             plus "feature README updated" when public API or usage changes
 CONSTRAINTS: data sizes / performance expectations, no new deps, conventions
 WORKTREE:    none (shared checkout) | agent/<task-slug>
 ```
 
-A brief without ACCEPTANCE is not a brief. If the receiver asks "which files?" or returns prose instead of a report, the brief was too thin: fix the brief. Paste the plan excerpt or bug list the agent needs instead of "read these docs". One agent per feature, screen, or component.
+EXCLUDE caps what the receiver loads: name what it would otherwise wander into. A brief without ACCEPTANCE is not a brief. If the receiver asks "which files?" or returns prose instead of a report, the brief was too thin: fix the brief. Paste the plan excerpt or bug list the agent needs instead of "read these docs". One agent per feature, screen, or component.
 
 ## Report (up)
 

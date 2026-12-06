@@ -52,6 +52,22 @@ Never use a graph's `affected` as the list of what a change touches: name-based 
 - The graph is a map, not proof. Edges are tagged EXTRACTED (from the code), INFERRED, or AMBIGUOUS. Confirm anything you're going to act on or report by reading the code.
 - A query that returns nothing usually means a vocabulary mismatch or a stale graph, not "no usages". Retry with the exact identifier, then fall back to grep.
 
+## Moving or renaming files
+
+- **Find every referrer first:** `refs`/grep, links, configs, scripts, CI paths, and consumers outside the repo (ask the user; nothing in the tree names them). A file with a live referrer moves only if every referrer is updated in the same change. Apparent disuse is not proof.
+- **Copy, verify, then remove.** Copy to the new home, check parity (file count, content), update referrers, then remove the original. Never a blind move of many files.
+- **Case collisions:** Windows and macOS file systems ignore case, so renaming to `CONTEXT.md` silently overwrites an existing `context.md`. Check the destination case-insensitively before every rename or copy.
+
+## Live, leftover, ghost
+
+When orienting in unfamiliar code, label what you find before building on it:
+
+- **Live:** in force on the main path. Cite and build against it.
+- **Leftover:** still present but no longer the main path (an old route, a v1 service). Touch it only when that path is in scope.
+- **Ghost:** named but not wired: stubs, dead types, docs or comments for functions that don't exist. Never build against it; report it.
+
+When product names and code names disagree, state both once ("Chat = `Incubator`") in your notes or the brief.
+
 ## In briefs (the Lead)
 
 - **Reviewer and tester briefs:** for each public symbol the diff changes, run `refs` and paste the resulting file list into SCOPE/CONTEXT. The specialist then reads those files instead of exploring.
