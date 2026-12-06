@@ -92,6 +92,8 @@ Test runners, builds, type-checks and linters (`npm test`, `ng build`, `tsc`, `j
 
 **Output summaries.** The full output goes to `~/.agent-workflows/logs/<project>-<hash>/` (newest `heavy_log_keep` kept, default 20) and the agent sees a summary instead: one line on success, otherwise the failures with `file:line`, capped at ~60 lines. Parsers cover jest, vitest, Playwright, pytest, cargo, tsc / `ng build` and eslint; anything else gets error-like lines plus the tail. The exit code is always the command's own, and a failure is never summarized to nothing. Use `run --raw` or `HEAVY_RAW=1` for raw output.
 
+**Cargo build output.** Cargo never deletes old build output, so a target folder only grows. A command that runs `cargo` also starts `cargo_prune.py --auto` in the background, at most once a day: incremental caches untouched for 7 days and compiled crates untouched for 30 days go, then the oldest until the folder is under 80 GB. A profile with a build running (Cargo's own `.cargo-lock` held) is skipped. Targets: `$CARGO_TARGET_DIR`, `cargo_prune_targets`, else the project's `./target`. Tune or turn it off with the `cargo_prune*` keys in `settings.toml`; by hand: `python ~/.agent-workflows/bin/cargo_prune.py --dry-run [--incremental-days N] [--artifact-days N] [--max-gb N] [--target DIR]`. Results of automatic runs go to `~/.agent-workflows/heavy/cargo-prune.log`.
+
 ```sh
 python3 ~/.agent-workflows/bin/heavy.py status                                # what's running
 python3 ~/.agent-workflows/bin/heavy.py run --shell bash -- "npm test"        # manual use

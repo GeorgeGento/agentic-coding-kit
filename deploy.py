@@ -55,7 +55,7 @@ RULES_FILE = CORE / "rules.md"
 AGENT_PROTOCOL = CORE / "protocols" / "agent-protocol.md"
 # Deployed together to ~/.agent-workflows/bin/ (heavy.py imports heavy_parsers).
 BIN_SCRIPTS = ("heavy.py", "heavy_parsers.py", "worktrees.py", "codegraph.py",
-               "refs.py", "refs.example.toml", "guardrails.py", "docs_check.py")
+               "refs.py", "refs.example.toml", "guardrails.py", "docs_check.py", "cargo_prune.py")
 
 # core/ dirs the repo fully owns -> replaced wholesale at <target>/<name>.
 OWNED_DIRS = ("guidelines", "roles", "protocols")

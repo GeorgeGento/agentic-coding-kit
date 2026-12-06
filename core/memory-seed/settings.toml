@@ -13,6 +13,15 @@
 # Full heavy-queue logs kept per project in ~/.agent-workflows/logs/.
 # heavy_log_keep = 20
 
+# Old Cargo build output, pruned by the heavy queue at most once a day before a cargo
+# command (cargo_prune.py; run it by hand with --dry-run to see what would go).
+# Targets: $CARGO_TARGET_DIR, these, else the project's own ./target.
+# cargo_prune = true
+# cargo_prune_targets = []
+# cargo_prune_incremental_days = 7
+# cargo_prune_artifact_days = 30
+# cargo_prune_max_gb = 80          # per target folder; 0 = no cap
+
 # Auto-compact window (tokens) for every Claude Code subagent (frontmatter
 # `autoCompactWindow`, range 100000-1000000).
 # auto_compact_window = 700000

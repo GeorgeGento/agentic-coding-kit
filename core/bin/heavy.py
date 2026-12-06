@@ -25,6 +25,9 @@ Environment:
     AW_SETTINGS        user settings (default ~/.agent-memory/settings.toml);
                        `heavy_log_keep` = logs kept per project (default 20)
 
+A command that runs `cargo` also starts `cargo_prune.py --auto` in the background
+(old Cargo build output, at most once a day; see that script).
+
 Output: the command's full output goes to a log file and a structured summary
 (heavy_parsers.py) is printed instead: one line on success, the failures with
 file:line otherwise. The exit code is always the command's own. Nested calls
@@ -510,9 +513,37 @@ def run_heavy(shell: str, command: str, raw: bool = False) -> int:
     """
     if os.environ.get(ENV_HELD) == "1":
         return _run_child(shell, command)
+    if mentions_cargo(command):
+        _start_cargo_prune()
     if raw or os.environ.get(ENV_RAW) == "1":
         return _run_queued(shell, command)
     return _run_summarized(shell, command)
+
+
+def mentions_cargo(command: str) -> bool:
+    """Whether a segment of `command` runs `cargo` (any subcommand)."""
+    for segment in _split_segments(command):
+        tokens = _strip_prefixes(_tokenize(segment))
+        if tokens and _command_name(tokens[0]) == "cargo":
+            return True
+    return False
+
+
+def _start_cargo_prune() -> None:
+    """Starts `cargo_prune.py --auto` in the background (it runs at most once a day and never blocks this command).
+    Best effort: a missing script or a failed start changes nothing."""
+    script = Path(__file__).resolve().parent / "cargo_prune.py"
+    if not script.is_file():
+        return
+    detached: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if IS_WINDOWS:
+        detached["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        detached["start_new_session"] = True
+    try:
+        subprocess.Popen([sys.executable, str(script), "--auto"], **detached)
+    except OSError:
+        pass
 
 
 def _run_summarized(shell: str, command: str) -> int:
