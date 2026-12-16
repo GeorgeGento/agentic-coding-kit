@@ -12,6 +12,7 @@ Read before installing or upgrading any package, or trusting third-party code �
 - New projects: latest stable for **all** dependencies from the start.
 - Prefer pinned versions + committed lockfiles for applications. Avoid floating ranges, unpinned git branches, remote install scripts, and opaque binary downloads.
 - **Release cooldown (14 days).** Never install, upgrade, override, or pin any version — direct or transitive — published less than 14 days ago. Fresh releases are the window in which compromised publishes go unnoticed. Check `npm view <pkg> time --json`; install with `npm install --before=<today-14d>` (pnpm: `minimumReleaseAge`; uv: `--exclude-newer`). If only a newer release fixes an advisory, don't install it: report "wait until <date>" and list the advisory as open. Put the cutoff date in every brief that touches dependencies.
+  - **First-party exemption:** the user's own packages, published from their own repos and CI (e.g. their own npm scope), are exempt. Their third-party dependencies are not. `--before` would hide the fresh first-party version, so install without it, then check every third-party version the lockfile diff adds or changes against the cutoff and pin or override any that is too new.
 
 ## Pre-install checks (every install/upgrade)
 
