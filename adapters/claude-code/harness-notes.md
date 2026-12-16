@@ -1,0 +1,1 @@
+Claude Code. Spawn roles with `subagent_type: <role>`; bounce to the same agent with `SendMessage`. Never use `isolation: "worktree"`; keep `.claude/worktrees/` in each repo's `.gitignore`. A hook queues heavy `Bash`/`PowerShell` commands, another reports leftover worktrees at session start. Token use: `session_cost.py` in `~/.agent-workflows/bin/`.

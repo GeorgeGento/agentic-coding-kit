@@ -18,7 +18,10 @@ Role models and max_parallel come from profiles/<name>.toml, overridden by the
 user's ~/.agent-memory/settings.toml, overridden by --max-parallel. The scripts in
 core/bin/ (heavy queue, worktree cleanup) are shared by all harnesses at
 ~/.agent-workflows/bin/.
-Anything overwritten is backed up to <target>/.deploy-backups/ first.
+Anything overwritten is backed up to <target>/.deploy-backups/ first; backups of all but
+the newest `deploy_backup_keep` runs (settings.toml, default 5) and the oldest run are
+removed. Exit code 2 means a required step (settings.toml, queue hook, sandbox roots) was
+skipped.
 
 The user's personal memory (~/.agent-memory/, tool-neutral) is referenced from every
 harness's instructions. It is seeded once if missing and NEVER modified afterwards.
@@ -42,10 +45,13 @@ import os
 import re
 import shutil
 import sys
-import tomllib
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+
+if sys.version_info < (3, 11):  # before tomllib, which only exists from 3.11
+    sys.exit(f"deploy.py requires Python >= 3.11 (this is {sys.version.split()[0]}).")
+import tomllib  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent
 CORE = REPO_ROOT / "core"
@@ -66,7 +72,29 @@ ALWAYS_LOADED = (
 )
 ALWAYS_LOADED_MARKER = "{{ALWAYS_LOADED}}"
 MAX_PARALLEL_MARKER = "{{MAX_PARALLEL}}"
+HARNESS_NOTES_MARKER = "{{HARNESS_NOTES}}"
+HARNESS_NOTES_FILE = "harness-notes.md"  # adapters/<tool>/: tool-specific lines kept out of core/
 DEFAULT_MAX_PARALLEL = 1
+# Range the harness accepts for a subagent's autoCompactWindow (profiles/claude.toml).
+AUTO_COMPACT_RANGE = (100_000, 1_000_000)
+# Deploy runs whose backups are kept in <target>/.deploy-backups/ (settings.toml: deploy_backup_keep).
+DEFAULT_BACKUP_KEEP = 5
+BACKUPS_DIRNAME = ".deploy-backups"
+BACKUP_NAME = re.compile(r"\.bak-(?P<stamp>\d{8}-\d{6})$")
+# Exit code when the deploy finished but a required step (settings.toml, queue hook, sandbox roots) was skipped.
+EXIT_INCOMPLETE = 2
+# Numeric settings.toml keys (deploy's own and those core/bin scripts read):
+# key -> (accepted types, minimum, maximum or None).
+NUMERIC_SETTINGS = {
+    "max_parallel": ((int,), 1, None),
+    "auto_compact_window": ((int,), *AUTO_COMPACT_RANGE),
+    "deploy_backup_keep": ((int,), 1, None),
+    "heavy_log_keep": ((int,), 1, None),
+    "min_free_disk_gb": ((int, float), 0, None),
+    "cargo_prune_incremental_days": ((int, float), 0, None),
+    "cargo_prune_artifact_days": ((int, float), 0, None),
+    "cargo_prune_max_gb": ((int, float), 0, None),
+}
 # Roles that fall back to the profile's `specialist` model when they have no own entry.
 SPECIALIST_ROLES = ("reviewer", "security", "tester", "e2e", "ui-ux")
 # Tier agents replaced by executor/specialists/escalation; removed (backed up) from old deploys.
@@ -113,7 +141,16 @@ class Tool:
         return ".toml" if self.agent_format == "codex" else ".md"
 
     def home(self, target: Path) -> Path:
-        """The home dir implied by target, so --target sandboxes everything (tests, dry runs)."""
+        """The home dir implied by target, so --target sandboxes everything (tests, dry runs).
+
+        Raises ValueError when target is too shallow for that home to be a real folder
+        (e.g. "/" or a drive root), instead of seeding the filesystem root.
+        """
+        if len(target.parents) <= self.home_depth:
+            raise ValueError(
+                f"--target {target} is too shallow: {self.name} puts the home folder "
+                f"{self.home_depth} level(s) above the target, and that must not be the "
+                "filesystem root.")
         return target.parents[self.home_depth - 1]
 
     def skills_dir(self, target: Path) -> Path:
@@ -135,11 +172,6 @@ def _stamp() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
-def load_profile(name: str) -> dict[str, str]:
-    """Return the role -> model mapping from profiles/<name>.toml ("" = inherit)."""
-    return _load_profile_file(name)["models"]
-
-
 def _load_profile_file(name: str) -> dict:
     with open(PROFILES_DIR / f"{name}.toml", "rb") as fh:
         return tomllib.load(fh)
@@ -152,6 +184,31 @@ class Settings:
     max_parallel: int
     lead_chosen: bool  # True when the user's settings.toml names the Lead model
     auto_compact_window: int | None = None  # subagent auto-compact window (Claude Code only)
+    backup_keep: int = DEFAULT_BACKUP_KEEP  # deploy runs kept in .deploy-backups/
+
+
+class SettingsError(ValueError):
+    """A value in the user's settings.toml has the wrong type or is out of range."""
+
+
+def validate_user_settings(user: dict) -> None:
+    """Raise SettingsError naming the first numeric key whose value is unusable.
+
+    Example:
+        validate_user_settings({"max_parallel": 0})
+        # -> SettingsError: max_parallel must be an integer >= 1, got 0
+    """
+    for key, (types, low, high) in NUMERIC_SETTINGS.items():
+        if key not in user:
+            continue
+        value = user[key]
+        # bool is an int subclass in Python; `true` is never a valid count.
+        valid = (isinstance(value, types) and not isinstance(value, bool)
+                 and value >= low and (high is None or value <= high))
+        if not valid:
+            kind = "a number" if float in types else "an integer"
+            bounds = f"from {low} to {high}" if high is not None else f">= {low}"
+            raise SettingsError(f"{key} must be {kind} {bounds}, got {value!r}")
 
 
 def resolve_settings(tool_name: str, profile: dict, user: dict,
@@ -160,12 +217,14 @@ def resolve_settings(tool_name: str, profile: dict, user: dict,
 
     `user["models"][tool_name]` overrides profile models per role; a specialist role
     without its own entry uses the `specialist` model. Inputs are not mutated.
+    Raises SettingsError when a numeric value in `user` is unusable.
 
     Example:
         resolve_settings("claude-code", {"models": {"lead": "a"}, "max_parallel": 1},
                          {"models": {"claude-code": {"lead": "b"}}}, None)
         # -> Settings(models={"lead": "b", ...}, max_parallel=1, lead_chosen=True)
     """
+    validate_user_settings(user)
     user_models = user.get("models", {}).get(tool_name, {})
     models = {**profile.get("models", {}), **user_models}
     specialist = models.get("specialist", "")
@@ -175,14 +234,33 @@ def resolve_settings(tool_name: str, profile: dict, user: dict,
                     or profile.get("max_parallel") or DEFAULT_MAX_PARALLEL)
     window = user.get("auto_compact_window") or profile.get("auto_compact_window")
     return Settings(models, int(max_parallel), bool(user_models.get(MAIN_SESSION_ROLE)),
-                    int(window) if window else None)
+                    int(window) if window else None,
+                    user.get("deploy_backup_keep", DEFAULT_BACKUP_KEEP))
 
 
-def split_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    """Split a '---'-delimited frontmatter block (simple `key: value` lines) from the body."""
-    _, front, body = text.split("---", 2)
-    meta = dict(line.split(":", 1) for line in front.strip().splitlines())
-    return {k.strip(): v.strip() for k, v in meta.items()}, body.strip()
+class FrontmatterError(ValueError):
+    """A role or guideline file's '---' frontmatter block is missing or malformed."""
+
+
+def split_frontmatter(text: str, source: str = "<text>") -> tuple[dict[str, str], str]:
+    """Split a '---'-delimited frontmatter block (simple `key: value` lines) from the body.
+
+    Raises FrontmatterError naming `source` (the file) and the problem.
+    """
+    if not text.startswith("---"):
+        raise FrontmatterError(f"{source}: no '---' frontmatter block at the top of the file")
+    parts = text.split("---", 2)
+    if len(parts) < 3:
+        raise FrontmatterError(f"{source}: frontmatter block is not closed by a second '---' line")
+    _, front, body = parts
+    meta = {}
+    for number, line in enumerate(front.strip().splitlines(), start=2):
+        if ":" not in line:
+            raise FrontmatterError(
+                f"{source}: frontmatter line {number} is not `key: value`: {line!r}")
+        key, value = line.split(":", 1)
+        meta[key.strip()] = value.strip()
+    return meta, body.strip()
 
 
 def absolutize_links(text: str, root: Path) -> str:
@@ -207,7 +285,7 @@ def render_instructions(tool: Tool, rules: str, target: Path,
         for rel in ALWAYS_LOADED:
             text = (CORE / rel).read_text(encoding="utf-8")
             if text.startswith("---"):
-                text = split_frontmatter(text)[1]
+                text = split_frontmatter(text, f"core/{rel}")[1]
             parts.append(f"<!-- {rel} -->\n\n{text.strip()}")
         loaded = "\n\n".join(parts)
     else:
@@ -218,7 +296,10 @@ def render_instructions(tool: Tool, rules: str, target: Path,
                         " — the index; open individual entries on demand.")
     else:
         memory_index = f"@{memory_dir}/{MEMORY_INDEX_FILE}"
+    notes_path = ADAPTERS / tool.name / HARNESS_NOTES_FILE
+    notes = notes_path.read_text(encoding="utf-8").strip() if notes_path.is_file() else ""
     rendered = (rules.replace(ALWAYS_LOADED_MARKER, loaded)
+                     .replace(HARNESS_NOTES_MARKER, notes)
                      .replace(MEMORY_INDEX_MARKER, memory_index)
                      .replace(MEMORY_DIR_MARKER, memory_dir)
                      .replace(MAX_PARALLEL_MARKER, str(max_parallel)))
@@ -226,17 +307,19 @@ def render_instructions(tool: Tool, rules: str, target: Path,
 
 
 def render_agent(tool: Tool, role_text: str, model: str, protocol_text: str,
-                 target: Path, auto_compact_window: int | None = None) -> str:
+                 target: Path, auto_compact_window: int | None = None,
+                 source: str = "<role>") -> str:
     """Render a role file as a subagent definition for the given harness.
 
     The protocol is inlined so each agent is self-contained: a subagent starts
     with no context beyond its definition and the brief it is handed.
+    `source` names the role file in frontmatter errors.
 
     Example:
         render_agent(TOOLS["claude-code"], Path("core/roles/executor.md").read_text(),
                      "claude-sonnet-5-5", AGENT_PROTOCOL.read_text(), Path("~/.claude"))
     """
-    meta, body = split_frontmatter(role_text)
+    meta, body = split_frontmatter(role_text, source)
     instructions = absolutize_links(
         f"{body}\n\n"
         f"Coding, testing, performance and other guidelines live in `{target.as_posix()}/guidelines/` "
@@ -366,6 +449,36 @@ def _append_to_inline_roots(text: str, root: str, roots: object) -> str | None:
     return updated if ok else None
 
 
+def stale_backups(bak_dir: Path, keep: int) -> dict[str, list[Path]]:
+    """Backups from all but the newest `keep` deploy runs and the oldest one, grouped by run stamp.
+
+    The oldest run stays because it holds what was there before the first deploy (the
+    user's own files); later runs only hold earlier deploy output. Every entry a run backs
+    up ends in `.bak-<stamp>` with that run's stamp; anything else in bak_dir is left alone.
+    """
+    if not bak_dir.is_dir():
+        return {}
+    by_stamp: dict[str, list[Path]] = {}
+    for entry in bak_dir.iterdir():
+        match = BACKUP_NAME.search(entry.name)
+        if match:
+            by_stamp.setdefault(match.group("stamp"), []).append(entry)
+    # Stamps are %Y%m%d-%H%M%S, so text order is time order.
+    old = sorted(by_stamp, reverse=True)[keep:-1]
+    return {stamp: sorted(by_stamp[stamp]) for stamp in sorted(old)}
+
+
+def _remove(path: Path) -> None:
+    """Delete a backed-up file, folder or symlink; a symlink's target is never followed."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+        return
+    try:
+        path.unlink()
+    except OSError:
+        os.rmdir(path)  # a Windows directory symlink can't be unlinked, only rmdir'd
+
+
 class Deployer:
     def __init__(self, tool: Tool, target: Path, *, profile: str, link: bool,
                  dry_run: bool, hook: bool, stamp: str,
@@ -381,10 +494,31 @@ class Deployer:
         self.shared = tool.home(target) / SHARED_DIRNAME
         self.memory = tool.home(target) / MEMORY_DIRNAME
         self.steps = 0
+        self.warnings = 0
+        self.skipped: list[str] = []  # required steps that could not be done
+        self.backups: set[str] = set()  # backup names this run uses (non-empty: it counts as a kept run)
 
     def log(self, msg: str) -> None:
         print(("[dry-run] " if self.dry else "") + msg)
         self.steps += 1
+
+    def warn(self, msg: str, *, required: bool = False) -> None:
+        """Log a warning; `required` marks a skipped step that makes the deploy incomplete."""
+        self.log(f"! {msg}")
+        self.warnings += 1
+        if required:
+            self.skipped.append(msg)
+
+    def prune_backups(self, keep: int) -> None:
+        """Keep the newest `keep` deploy runs' backups, and the oldest run's, in <target>/.deploy-backups/."""
+        # A dry run wrote no backups of its own, so its run is not on disk to be counted.
+        on_disk = keep - 1 if self.dry and self.backups else keep
+        for stamp, entries in stale_backups(self.target / BACKUPS_DIRNAME, on_disk).items():
+            self.log(f"prune   {BACKUPS_DIRNAME}/*.bak-{stamp} ({len(entries)} item(s); "
+                     f"keeping the newest {keep} run(s) and the oldest)")
+            if not self.dry:
+                for entry in entries:
+                    _remove(entry)
 
     def _backup(self, dest: Path) -> None:
         """Move an existing dest out of the way before we write over it.
@@ -393,12 +527,27 @@ class Deployer:
         `<skill>.bak-*` inside skills/ shows up as a phantom skill in Claude Code.
         """
         if dest.is_symlink() or dest.exists():
-            bak_dir = self.target / ".deploy-backups"
-            bak = bak_dir / f"{dest.name}.bak-{self.stamp}"
+            bak = self._backup_path(dest.name)
             self.log(f"backup  {dest}  ->  .deploy-backups/{bak.name}")
             if not self.dry:
-                bak_dir.mkdir(parents=True, exist_ok=True)
                 shutil.move(os.fspath(dest), os.fspath(bak))  # handles file/dir/symlink
+
+    def _backup_path(self, name: str) -> Path:
+        """Where this run backs up an entry called `name`; creates the backups folder.
+
+        All backups share one flat folder, so a second entry of the same name in one run
+        (e.g. `bin/x.py` and a skill's `x.py`) gets `x.py~2.bak-<stamp>` instead of
+        overwriting the first.
+        """
+        bak_dir = self.target / BACKUPS_DIRNAME
+        unique, count = name, 1
+        while f"{unique}.bak-{self.stamp}" in self.backups:
+            count += 1
+            unique = f"{name}~{count}"
+        self.backups.add(f"{unique}.bak-{self.stamp}")
+        if not self.dry:
+            bak_dir.mkdir(parents=True, exist_ok=True)
+        return bak_dir / f"{unique}.bak-{self.stamp}"
 
     def _place(self, src: Path, dest: Path) -> None:
         """Symlink or copy src -> dest. Caller has already cleared dest."""
@@ -412,7 +561,7 @@ class Deployer:
                 self.log(f"link    {dest}  ->  {src}")
                 return
             except OSError as exc:  # Windows without privilege, etc.
-                self.log(f"! symlink failed ({exc}); copying instead")
+                self.warn(f"symlink failed ({exc}); copying instead")
         if src.is_dir():
             if not self.dry:
                 shutil.copytree(src, dest)
@@ -449,7 +598,7 @@ class Deployer:
                 continue
             content = render_agent(self.tool, role_path.read_text(encoding="utf-8"),
                                    models.get(role, ""), protocol, self.target,
-                                   auto_compact_window)
+                                   auto_compact_window, f"core/roles/{role_path.name}")
             self._write(self.target / "agents" / f"{role}{self.tool.agent_ext}", content)
         for name in RETIRED_AGENTS:
             old = self.target / "agents" / f"{name}{self.tool.agent_ext}"
@@ -458,14 +607,18 @@ class Deployer:
                 self._backup(old)
 
     def load_user_settings(self) -> dict:
-        """Read ~/.agent-memory/settings.toml; {} if missing or invalid (never fatal)."""
+        """Read ~/.agent-memory/settings.toml; {} if missing or invalid (never fatal).
+
+        An invalid file leaves the deploy incomplete: the user's choices were not applied.
+        """
         path = self.memory / SETTINGS_FILE
         if not path.is_file():
             return {}
         try:
             return tomllib.loads(path.read_text(encoding="utf-8"))
         except tomllib.TOMLDecodeError as exc:
-            self.log(f"! {path} is not valid TOML ({exc}); using profile defaults")
+            self.warn(f"{path} is not valid TOML ({exc}); using profile defaults",
+                      required=True)
             return {}
 
     def deploy_skills(self) -> None:
@@ -506,7 +659,8 @@ class Deployer:
             try:
                 settings = json.loads(settings_path.read_text(encoding="utf-8"))
             except json.JSONDecodeError as exc:
-                self.log(f"! {settings_path} is not valid JSON ({exc}); queue hook NOT installed")
+                self.warn(f"{settings_path} is not valid JSON ({exc}); queue hook NOT installed",
+                          required=True)
                 return
         merged = merge_settings(settings, hook_command(self.shared / "bin" / "heavy.py"),
                                 session_hook_command(self.shared / "bin" / "worktrees.py"),
@@ -514,10 +668,10 @@ class Deployer:
         if merged == settings:
             self.log(f"ok      {settings_path} (hooks and model already present)")
             return
-        if settings_path.exists() and not self.dry:
-            bak_dir = self.target / ".deploy-backups"
-            bak_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(settings_path, bak_dir / f"settings.json.bak-{self.stamp}")
+        if settings_path.exists():
+            bak = self._backup_path(settings_path.name)
+            if not self.dry:
+                shutil.copy2(settings_path, bak)
         self._write_settings(settings_path, merged)
 
     def deploy_memory(self) -> None:
@@ -554,20 +708,21 @@ class Deployer:
             try:
                 step = add_codex_writable_root(updated, root.as_posix())
             except tomllib.TOMLDecodeError as exc:
-                self.log(f"! {config_path} is not valid TOML ({exc}); sandbox roots NOT added")
+                self.warn(f"{config_path} is not valid TOML ({exc}); sandbox roots NOT added",
+                          required=True)
                 return
             if step is None:
-                self.log(f"! {config_path}: add {root.as_posix()!r} to "
-                         f"[{CODEX_SANDBOX_TABLE}] writable_roots yourself")
+                self.warn(f"{config_path}: add {root.as_posix()!r} to "
+                          f"[{CODEX_SANDBOX_TABLE}] writable_roots yourself", required=True)
             else:
                 updated = step
         if updated == text:
             self.log(f"ok      {config_path} (queue lock dir and memory dir already writable)")
             return
-        if config_path.exists() and not self.dry:
-            bak_dir = self.target / ".deploy-backups"
-            bak_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(config_path, bak_dir / f"config.toml.bak-{self.stamp}")
+        if config_path.exists():
+            bak = self._backup_path(config_path.name)
+            if not self.dry:
+                shutil.copy2(config_path, bak)
         if not self.dry:
             config_path.parent.mkdir(parents=True, exist_ok=True)
             config_path.write_text(updated, encoding="utf-8")
@@ -580,10 +735,14 @@ class Deployer:
         self.log(f"hook    {path} (PreToolUse {HOOK_MATCHER} -> heavy queue; "
                  f"SessionStart -> leftover worktrees{model})")
 
-    def run(self) -> None:
+    def run(self) -> int:
+        """Deploy everything; return 0, or EXIT_INCOMPLETE when a required step was skipped."""
         user = self.load_user_settings()
-        settings = resolve_settings(self.tool.name, _load_profile_file(self.profile), user,
-                                    self.max_parallel_flag)
+        try:
+            settings = resolve_settings(self.tool.name, _load_profile_file(self.profile), user,
+                                        self.max_parallel_flag)
+        except SettingsError as exc:
+            raise SettingsError(f"{(self.memory / SETTINGS_FILE).as_posix()}: {exc}") from None
         models = settings.models
         self.log(f"tool:    {self.tool.name}")
         self.log(f"target:  {self.target}")
@@ -605,15 +764,25 @@ class Deployer:
             self.deploy_plugin()
         elif self.hook and self.tool.hook == "sandbox":
             self.deploy_sandbox_root()
+        self.prune_backups(settings.backup_keep)
         print()
-        print(f"Done ({self.steps} step(s)).")
-        if settings.lead_chosen and self.tool.hook == "settings" and self.hook:
-            return  # the Lead model was written into settings.json
-        lead = models.get(MAIN_SESSION_ROLE) or "(your choice)"
-        where = {"claude-code": "/config or settings.json \"model\"",
-                 "codex": "\"model\" in ~/.codex/config.toml",
-                 "opencode": "\"model\" in ~/.config/opencode/opencode.json"}[self.tool.name]
-        print(f"Reminder: set the Lead (main session) model to {lead} via {where}.")
+        if self.warnings:
+            print(f"Done with {self.warnings} warning(s) ({self.steps} step(s)).")
+        else:
+            print(f"Done ({self.steps} step(s)).")
+        # The Lead model is written into settings.json when chosen and the hook step runs.
+        if not (settings.lead_chosen and self.tool.hook == "settings" and self.hook):
+            lead = models.get(MAIN_SESSION_ROLE) or "(your choice)"
+            where = {"claude-code": "/config or settings.json \"model\"",
+                     "codex": "\"model\" in ~/.codex/config.toml",
+                     "opencode": "\"model\" in ~/.config/opencode/opencode.json"}[self.tool.name]
+            print(f"Reminder: set the Lead (main session) model to {lead} via {where}.")
+        if not self.skipped:
+            return 0
+        print("Incomplete, required step(s) skipped:")
+        for msg in self.skipped:
+            print(f"  - {msg}")
+        return EXIT_INCOMPLETE
 
 
 def main() -> int:
@@ -646,10 +815,19 @@ def main() -> int:
     if args.max_parallel is not None and args.max_parallel < 1:
         print("--max-parallel must be at least 1.")
         return 1
+    try:
+        tool.home(target)
+    except ValueError as exc:
+        print(exc)
+        return 1
 
-    Deployer(tool, target, profile=profile, link=args.link, dry_run=args.dry_run,
-             hook=not args.no_hook, stamp=_stamp(), max_parallel=args.max_parallel).run()
-    return 0
+    try:
+        return Deployer(tool, target, profile=profile, link=args.link, dry_run=args.dry_run,
+                        hook=not args.no_hook, stamp=_stamp(),
+                        max_parallel=args.max_parallel).run()
+    except (SettingsError, FrontmatterError) as exc:
+        print(f"Deploy stopped: {exc}")
+        return 1
 
 
 if __name__ == "__main__":

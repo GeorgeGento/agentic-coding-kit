@@ -1,6 +1,6 @@
 # Global Agent Rules
 
-Global rules for AI coding agents (Claude Code, Codex, local models), deployed from the `agent-workflows` repo. It stays **lean on purpose**: universal rules live in this file. A few core guidelines and the Lead role are **loaded every session**. The rest live in `guidelines/` and `protocols/` and are read **on demand**, so they only cost context when relevant.
+Global rules for AI coding agents on any harness (local models included), deployed from the `agent-workflows` repo. It stays **lean on purpose**: universal rules live in this file. A few core guidelines and the Lead role are **loaded every session**. The rest live in `guidelines/` and `protocols/` and are read **on demand**, so they only cost context when relevant.
 
 ## How to use this file
 
@@ -79,7 +79,11 @@ These are the non-negotiables. The guideline files expand on them; this is the p
 
 ## Heavy commands go through the queue
 
-Test runners, builds, type-checks and linters (`npm test`, `ng build`, `tsc`, `jest`, `pytest`, `docker build`, …) run through the machine-wide queue so parallel agents don't freeze the machine. The queue prints a structured summary (one line on success, the failures with `file:line` otherwise) and keeps the full log on disk: use the summary as evidence and search the log only for what it points to. `HEAVY_RAW=1` prints raw output instead. Command: `python3 "$HOME/.agent-workflows/bin/heavy.py" run --shell bash -- "<command>"` (`python` on Windows; `--shell powershell` from PowerShell). Where a hook does this automatically (Claude Code), just run the command normally. If the queue reports busy (exit 75), wait and retry or run it in the background. Never queue cheap commands (`grep`, `git`, `ls`, reading files) or long-running dev servers/watchers.
+Test runners, builds, type-checks and linters (`npm test`, `ng build`, `tsc`, `jest`, `pytest`, `docker build`, …) run through the machine-wide queue so parallel agents don't freeze the machine. The queue prints a structured summary (one line on success, the failures with `file:line` otherwise) and keeps the full log on disk: use the summary as evidence and search the log only for what it points to. `HEAVY_RAW=1` prints raw output instead. Command: `python3 "$HOME/.agent-workflows/bin/heavy.py" run --shell bash -- "<command>"` (`python` on Windows; `--shell powershell` from PowerShell). Where a harness hook or plugin does this automatically, just run the command normally. If the queue reports busy (exit 75), wait and retry or run it in the background. Never queue cheap commands (`grep`, `git`, `ls`, reading files) or long-running dev servers/watchers.
+
+## This harness
+
+{{HARNESS_NOTES}}
 
 ## Response tone — caveman (default on)
 

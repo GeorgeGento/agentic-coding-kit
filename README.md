@@ -25,12 +25,18 @@ One source in `core/` is rendered for each tool by `deploy.py`. Works on Windows
 | `adapters/opencode/` | opencode plugin that routes heavy commands to the queue |
 | `profiles/*.toml` | Role → model defaults and `max_parallel`: `claude`, `openai` (Codex), `opencode`, `local` |
 | `deploy.py` | Renders and installs everything for one tool |
-| `core/memory-seed/` | Seeded into `~/.agent-memory/` if missing: `MEMORY.md`, `README.md`, `settings.toml` |
+| [`core/memory-seed/`](core/memory-seed/README.md) | Seeded into `~/.agent-memory/` if missing: `MEMORY.md`, `README.md`, `settings.toml` |
 | `tests/` | `python -m unittest discover tests` |
+| `adapters/<tool>/harness-notes.md` | Tool-specific lines rendered into that tool's instructions ("This harness"), so `core/` stays harness-neutral |
+| `adapters/claude-code/skills/setup/overlays/` | `<skill>.md` replaces that fetched skill's upstream `SKILL.md` (kept as `UPSTREAM-SKILL.md`) |
+| `changes/` | One change fragment per change, `changes/<yyyy>/<mm>/<yyyy-mm-dd>-<slug>.md` (no CHANGELOG.md) |
+| `docs/plans/` | Design plans for larger changes |
+| `CLAUDE.md` | Rules for working *on* this repo (not deployed) |
+| `LICENSE` | MIT |
 
 ## Deploy
 
-Requires Python ≥ 3.11. Anything overwritten is backed up to `<target>/.deploy-backups/`.
+Requires Python ≥ 3.11. Anything overwritten is backed up to `<target>/.deploy-backups/`; backups from all but the newest `deploy_backup_keep` deploy runs (`settings.toml`, default 5) and the oldest run (what was there before the first deploy) are removed. A deploy whose `settings.toml` could not be read, or whose queue hook or sandbox roots could not be installed, ends with `Done with N warning(s)`, lists the skipped steps and exits 2.
 
 ```sh
 python deploy.py                       # Claude Code -> ~/.claude (profile: claude)
@@ -43,6 +49,10 @@ python deploy.py --link                # symlink guidelines/roles/protocols/skil
 python deploy.py --no-hook             # skip the queue hook (Claude Code) / plugin (opencode) / sandbox root (Codex)
 python deploy.py --target /custom/path
 ```
+
+**`--target`** moves the home folder too: the folder above the target (two above for opencode) is used as the home, so `~/.agent-memory/`, `~/.agent-workflows/` (scripts, queue, logs) and Codex's `~/.agents/skills/` go there, not into your real home. Use `<temp>/home/.claude` (or `.codex`, `.config/opencode`) to sandbox a test deploy. A target whose home would be the filesystem root (`/`, `/.claude`, a drive root) is rejected.
+
+**Python path:** the Claude Code hooks and the opencode plugin call the Python that ran the deploy (its absolute path is written into them). Deploy with a Python that stays installed, not a temporary venv; if that Python moves or is removed, the heavy-queue hook fails on every command until you re-deploy.
 
 What each tool gets:
 
@@ -171,7 +181,7 @@ A skill is a folder with a `SKILL.md` (frontmatter: `name`, `description`). Clau
 
 ## Editing
 
-Edit files in `core/` (or `adapters/`, `profiles/`), run `python -m unittest discover tests`, record the change as a fragment in `changes/<yyyy>/<mm>/`, then re-deploy. Keep `core/rules.md` lean: put deep, situational rules in `core/guidelines/` or `core/protocols/` and let the router point to them. Rules for working *on* this repo are in [`CLAUDE.md`](CLAUDE.md).
+Edit files in `core/` (or `adapters/`, `profiles/`), run `python -m unittest discover tests` and `python core/bin/docs_check.py .` (README map gate), record the change as a fragment in `changes/<yyyy>/<mm>/`, then re-deploy. Keep `core/rules.md` lean: put deep, situational rules in `core/guidelines/` or `core/protocols/` and let the router point to them. Rules for working *on* this repo are in [`CLAUDE.md`](CLAUDE.md).
 
 ## License
 

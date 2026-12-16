@@ -8,6 +8,10 @@ graphify-out/
 # deploy.py backups (in case anyone deploys into the repo by mistake)
 *.bak-*
 
+# Generated output (tests, reports) and multi-agent state
+.output/
+.team/
+
 # OS cruft
 .DS_Store
 Thumbs.db

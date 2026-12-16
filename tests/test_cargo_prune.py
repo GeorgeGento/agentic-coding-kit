@@ -63,6 +63,11 @@ class TreeTests(unittest.TestCase):
         write(debug / "incremental" / "fresh-3c4d" / "s-2" / "query-cache.bin", 400, 2)
         write(self.target / "x86_64-unknown-linux-gnu" / "debug" / "deps" / f"libold-{HASH_A}.rlib", 70, 90)
         (debug / "doc").mkdir()
+        # A folder's own mtime counts towards its unit's age and is the real clock here: back-date every folder, so
+        # only the file ages set above decide (the tests must not depend on today's date).
+        ancient = NOW - 365 * DAY
+        for root, _dirs, _files in os.walk(self.target):
+            os.utime(root, (ancient, ancient))
         self.settings = cargo_prune.Settings(targets=[self.target], max_gb=0)
 
     def tearDown(self):

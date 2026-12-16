@@ -13,6 +13,9 @@
 # Full heavy-queue logs kept per project in ~/.agent-workflows/logs/.
 # heavy_log_keep = 20
 
+# Deploy runs whose backups are kept in <tool dir>/.deploy-backups/ (the oldest run always stays too).
+# deploy_backup_keep = 5
+
 # Old Cargo build output, pruned by the heavy queue at most once a day before a cargo
 # command (cargo_prune.py; run it by hand with --dry-run to see what would go).
 # Targets: $CARGO_TARGET_DIR, these, else the project's own ./target.

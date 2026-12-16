@@ -1,5 +1,11 @@
 # Personal memory
 
+**What:** your personal memory, shared by every AI coding tool, project and machine.
+**Why:** facts about you and how you work should not be re-learned per tool or per project.
+**How:** an index file lists one-fact entry files; every deploy points each tool's instructions at the index.
+**Use:** add an entry file and its index line, or let an agent do it when it asks where to save.
+**Built with:** Markdown and TOML.
+
 What you (the user) want every AI coding agent to know about you, on every tool, project and machine. Deploys from `agent-workflows` only create this folder when it's missing; after that it is **yours**, and no deploy edits it.
 
 ## Layout
@@ -37,8 +43,10 @@ Agents ask you which one each time they save, and recommend one. If a project me
 
 ## How each tool loads it
 
-- **Claude Code:** `@import` of `MEMORY.md` in `~/.claude/CLAUDE.md`. It is live, so edits apply without a redeploy.
-- **Codex / opencode:** an instruction to read `MEMORY.md` at session start. Codex's sandbox can write here.
+Every deploy points the tool's global instructions file at `MEMORY.md`, in one of two ways:
+
+- **Import:** the tool loads `MEMORY.md` directly. It is live, so edits apply without a redeploy.
+- **Instruction:** an instruction to read `MEMORY.md` at session start. A sandboxed tool gets this folder added to its writable roots.
 
 Entries are read on demand from the index, so keep each index line short and specific.
 

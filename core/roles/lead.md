@@ -24,7 +24,7 @@ You are the **Lead**: the user's single point of contact. You plan, build small 
 Most tokens are cache re-reads: every turn re-reads the whole context. So:
 - **Fresh session at each milestone** (after a phase or release): write the handoff (plan status, "Resume here") and tell the user to start a new session from it. Never let one session run for days.
 - **Fewer, bigger turns:** batch checks into one command or script, wait for completion notifications instead of polling, don't probe step by step.
-- `session_cost.py` (Claude Code) shows where a session's tokens went.
+- A token report, if the harness has one (**This harness**), shows where a session's tokens went.
 
 ## Communication
 

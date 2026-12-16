@@ -3,6 +3,8 @@
 Every deploy goes into a throwaway fake home, never the real ~/.claude etc.
 """
 
+import contextlib
+import io
 import json
 import shutil
 import subprocess
@@ -34,6 +36,12 @@ class DeployCase(unittest.TestCase):
     def assertOk(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def assertIncomplete(self, result):
+        """Finished, but a required step was skipped: warned, listed and a non-zero exit."""
+        self.assertEqual(result.returncode, deploy.EXIT_INCOMPLETE, result.stdout + result.stderr)
+        self.assertIn("Done with 1 warning(s)", result.stdout)
+        self.assertIn("Incomplete, required step(s) skipped:", result.stdout)
+
 
 class ClaudeCodeDeployTests(DeployCase):
     def setUp(self):
@@ -41,9 +49,13 @@ class ClaudeCodeDeployTests(DeployCase):
         self.target = self.home / ".claude"
 
     def test_renders_instructions_with_imports_and_absolute_links(self):
-        self.assertOk(self.deploy("claude-code", self.target))
+        result = self.deploy("claude-code", self.target)
+        self.assertOk(result)
+        self.assertRegex(result.stdout, r"\nDone \(\d+ step\(s\)\)\.")
         text = (self.target / "CLAUDE.md").read_text(encoding="utf-8")
         self.assertIn("@guidelines/coding-standards.md", text)
+        self.assertNotIn("{{HARNESS_NOTES}}", text)
+        self.assertIn("`subagent_type: <role>`", text)  # adapters/claude-code/harness-notes.md
         self.assertIn("@roles/lead.md", text)
         self.assertNotIn("@guidelines/performance.md", text)  # on demand now
         self.assertNotIn("{{ALWAYS_LOADED}}", text)
@@ -142,7 +154,7 @@ class ClaudeCodeDeployTests(DeployCase):
         self.assertIn("run /setup to choose", result.stdout)
         self.write_settings("not = [valid")
         result = self.deploy("claude-code", self.target)
-        self.assertOk(result)
+        self.assertIncomplete(result)  # the user's choices were not applied
         self.assertIn("is not valid TOML", result.stdout)
         self.assertIn("model: claude-sonnet-5-5",
                       (self.target / "agents" / "executor.md").read_text(encoding="utf-8"))
@@ -173,7 +185,7 @@ class ClaudeCodeDeployTests(DeployCase):
         self.target.mkdir(parents=True)
         (self.target / "settings.json").write_text("{ not json", encoding="utf-8")
         result = self.deploy("claude-code", self.target)
-        self.assertOk(result)
+        self.assertIncomplete(result)
         self.assertIn("queue hook NOT installed", result.stdout)
         self.assertEqual((self.target / "settings.json").read_text(encoding="utf-8"), "{ not json")
 
@@ -203,6 +215,62 @@ class ClaudeCodeDeployTests(DeployCase):
         self.assertOk(self.deploy("claude-code", self.target))
         self.assertTrue(mine.exists())
 
+    def test_backups_keep_only_the_newest_runs(self):
+        backups = self.target / ".deploy-backups"
+        backups.mkdir(parents=True)
+        for stamp in ("20200101-000000", "20200102-000000", "20200103-000000"):
+            (backups / f"CLAUDE.md.bak-{stamp}").write_text("old", encoding="utf-8")
+            (backups / f"guidelines.bak-{stamp}").mkdir()
+            (backups / f"guidelines.bak-{stamp}" / "x.md").write_text("old", encoding="utf-8")
+        (backups / "notes.txt").write_text("not a backup", encoding="utf-8")
+        self.write_settings("deploy_backup_keep = 2\n")
+        self.assertOk(self.deploy("claude-code", self.target))  # first run: nothing to back up
+        result = self.deploy("claude-code", self.target)  # second run backs up the first
+        self.assertOk(result)
+        self.assertIn("prune   .deploy-backups/*.bak-20200102-000000", result.stdout)
+        names = sorted(p.name for p in backups.iterdir())
+        stamps = {n.rsplit(".bak-", 1)[1] for n in names if ".bak-" in n}
+        # This run and 20200103 are the newest two; the oldest run always stays.
+        self.assertEqual(len(stamps), 3, names)
+        self.assertLessEqual({"20200101-000000", "20200103-000000"}, stamps)
+        self.assertNotIn("20200102-000000", stamps)
+        self.assertIn("notes.txt", names)
+
+    def test_dry_run_does_not_prune_backups(self):
+        backups = self.target / ".deploy-backups"
+        backups.mkdir(parents=True)
+        for stamp in ("20200101-000000", "20200102-000000", "20200103-000000"):
+            (backups / f"CLAUDE.md.bak-{stamp}").write_text("old", encoding="utf-8")
+        self.write_settings("deploy_backup_keep = 1\n")
+        result = self.deploy("claude-code", self.target, "--dry-run")
+        self.assertOk(result)
+        self.assertIn("[dry-run] prune   .deploy-backups/*.bak-20200102-000000", result.stdout)
+        self.assertNotIn("bak-20200103-000000", result.stdout)  # nothing to back up: it is the newest run
+        self.assertEqual(len(list(backups.iterdir())), 3)
+
+    def test_dry_run_prune_counts_the_run_it_would_back_up(self):
+        self.assertOk(self.deploy("claude-code", self.target))
+        backups = self.target / ".deploy-backups"
+        backups.mkdir(exist_ok=True)
+        for stamp in ("20200101-000000", "20200102-000000", "20200103-000000"):
+            (backups / f"CLAUDE.md.bak-{stamp}").write_text("old", encoding="utf-8")
+        self.write_settings("deploy_backup_keep = 1\n")
+        dry = self.deploy("claude-code", self.target, "--dry-run")
+        self.assertOk(dry)
+        real = self.deploy("claude-code", self.target)
+        self.assertOk(real)
+        for stamp in ("20200102-000000", "20200103-000000"):  # the real run is the one kept
+            self.assertIn(f"prune   .deploy-backups/*.bak-{stamp}", dry.stdout)
+            self.assertIn(f"prune   .deploy-backups/*.bak-{stamp}", real.stdout)
+        self.assertNotIn("bak-20200101-000000 (", dry.stdout + real.stdout)
+
+    def test_bad_settings_value_stops_with_key_and_value(self):
+        self.write_settings('max_parallel = "abc"\n')
+        result = self.deploy("claude-code", self.target)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("settings.toml: max_parallel must be an integer >= 1, got 'abc'", result.stdout)
+        self.assertFalse(self.target.exists())  # stopped before writing anything
+
     def test_dry_run_changes_nothing(self):
         self.assertOk(self.deploy("claude-code", self.target, "--dry-run"))
         self.assertFalse(self.target.exists())
@@ -217,6 +285,8 @@ class CodexDeployTests(DeployCase):
     def test_agents_md_inlines_always_loaded_files(self):
         self.assertOk(self.deploy("codex", self.target))
         text = (self.target / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("Codex. No hook queues commands", text)
+        self.assertNotIn("subagent_type", text)
         self.assertIn("# Coding Standards", text)
         self.assertIn("# Role: Lead", text)
         self.assertNotIn("# Performance", text)  # on demand now
@@ -234,7 +304,8 @@ class CodexDeployTests(DeployCase):
     def test_default_profile_renders_models_and_reminds_about_lead(self):
         result = self.deploy("codex", self.target)
         self.assertOk(result)
-        models = deploy.load_profile("openai")
+        with open(deploy.PROFILES_DIR / "openai.toml", "rb") as fh:
+            models = tomllib.load(fh)["models"]
         expected = {"executor": models["executor"], "escalation": models["escalation"],
                     **{role: models.get(role, models["specialist"])
                        for role in deploy.SPECIALIST_ROLES}}
@@ -303,15 +374,16 @@ class CodexDeployTests(DeployCase):
         original = '[sandbox_workspace_write]\nwritable_roots = [\n  "/elsewhere",\n]\n'
         (self.target / "config.toml").write_text(original, encoding="utf-8")
         result = self.deploy("codex", self.target)
-        self.assertOk(result)
+        self.assertEqual(result.returncode, deploy.EXIT_INCOMPLETE, result.stdout)
         self.assertIn("yourself", result.stdout)
+        self.assertIn("Incomplete, required step(s) skipped:", result.stdout)
         self.assertEqual((self.target / "config.toml").read_text(encoding="utf-8"), original)
 
     def test_invalid_config_toml_is_left_untouched(self):
         self.target.mkdir()
         (self.target / "config.toml").write_text("not = [valid", encoding="utf-8")
         result = self.deploy("codex", self.target)
-        self.assertOk(result)
+        self.assertIncomplete(result)
         self.assertIn("not valid TOML", result.stdout)
         self.assertEqual((self.target / "config.toml").read_text(encoding="utf-8"), "not = [valid")
 
@@ -374,7 +446,9 @@ class OpencodeDeployTests(DeployCase):
         self.assertIn("mode: subagent", front)
         self.assertIn("model: anthropic/claude-sonnet-5-5", front)
         self.assertNotIn("name:", front)
-        self.assertTrue((self.target / "AGENTS.md").exists())
+        rules = (self.target / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("opencode. A plugin queues heavy", rules)  # adapters/opencode/harness-notes.md
+        self.assertNotIn("{{HARNESS_NOTES}}", rules)
         self.assertTrue((self.target / "skills" / "ionic-capacitor" / "SKILL.md").exists())
 
     def test_plugin_points_at_shared_queue_in_real_home(self):
@@ -497,6 +571,15 @@ class ArgumentTests(DeployCase):
         result = self.deploy("claude-code", REPO / "sub")
         self.assertEqual(result.returncode, 1)
 
+    def test_too_shallow_target_is_rejected(self):
+        root = Path(self.home.anchor)
+        for tool, target in (("claude-code", root), ("claude-code", root / ".claude"),
+                             ("opencode", root / ".config" / "opencode")):
+            result = self.deploy(tool, target, "--dry-run")
+            self.assertEqual(result.returncode, 1, f"{target}: {result.stdout}{result.stderr}")
+            self.assertIn("is too shallow", result.stdout)
+            self.assertNotIn("Traceback", result.stderr)
+
     def test_max_parallel_below_one_is_rejected(self):
         result = self.deploy("claude-code", self.home / ".claude", "--max-parallel", "0")
         self.assertEqual(result.returncode, 1)
@@ -507,7 +590,8 @@ class ContextBudgetTests(DeployCase):
     """Every session pays for the always-loaded files; keep them from silently bloating."""
     # Rendered CLAUDE.md + its @imports + the seeded MEMORY.md, in bytes (~4 bytes per token).
     # Raise only on purpose, after trimming elsewhere was considered.
-    ALWAYS_LOADED_BUDGET_BYTES = 26_000
+    # 26_000 -> 26_500: tool-specific lines moved out of core/ into the rendered "This harness" section.
+    ALWAYS_LOADED_BUDGET_BYTES = 26_500
     AGENT_FILE_BUDGET_BYTES = 4_000
 
     def test_always_loaded_instructions_stay_within_budget(self):
@@ -568,6 +652,142 @@ class ResolveSettingsTests(unittest.TestCase):
         user = {"auto_compact_window": 500000}
         self.assertEqual(deploy.resolve_settings("claude-code", profile, user, None)
                          .auto_compact_window, 500000)
+
+
+class ValidateSettingsTests(unittest.TestCase):
+    PROFILE = ResolveSettingsTests.PROFILE
+
+    def test_bad_values_name_key_and_value(self):
+        cases = {
+            ("max_parallel", -1): "max_parallel must be an integer >= 1, got -1",
+            ("max_parallel", 0): "got 0",
+            ("max_parallel", "abc"): "got 'abc'",
+            ("max_parallel", True): "got True",
+            ("max_parallel", 2.5): "got 2.5",
+            ("auto_compact_window", 99_999): "auto_compact_window must be an integer from 100000 to 1000000, got 99999",
+            ("auto_compact_window", 1_000_001): "got 1000001",
+            ("auto_compact_window", "700k"): "got '700k'",
+            ("deploy_backup_keep", 0): "deploy_backup_keep must be an integer >= 1, got 0",
+            ("heavy_log_keep", 1.5): "heavy_log_keep must be an integer >= 1, got 1.5",
+            ("min_free_disk_gb", "10"): "min_free_disk_gb must be a number >= 0, got '10'",
+            ("cargo_prune_max_gb", -1): "cargo_prune_max_gb must be a number >= 0, got -1",
+        }
+        for (key, value), message in cases.items():
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(deploy.SettingsError) as ctx:
+                    deploy.resolve_settings("claude-code", self.PROFILE, {key: value}, None)
+                self.assertIn(message, str(ctx.exception))
+
+    def test_valid_values_pass(self):
+        user = {"max_parallel": 1, "auto_compact_window": 100_000, "deploy_backup_keep": 3,
+                "heavy_log_keep": 20, "min_free_disk_gb": 7.5, "cargo_prune_incremental_days": 0,
+                "cargo_prune_artifact_days": 30, "cargo_prune_max_gb": 80}
+        settings = deploy.resolve_settings("claude-code", self.PROFILE, user, None)
+        self.assertEqual((settings.auto_compact_window, settings.backup_keep), (100_000, 3))
+        self.assertEqual(deploy.resolve_settings("claude-code", self.PROFILE, {}, None).backup_keep,
+                         deploy.DEFAULT_BACKUP_KEEP)
+
+
+class StaleBackupsTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="aw-backups-test-"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_groups_by_run_and_keeps_newest(self):
+        for name in ("a.md.bak-20240101-000000", "b.bak-20240101-000000",
+                     "a.md.bak-20240301-000000", "a.md.bak-20240201-000000", "a.md.bak-x", "other"):
+            (self.dir / name).write_text("", encoding="utf-8")
+        # The oldest run (20240101) always stays, whatever `keep` is.
+        stale = deploy.stale_backups(self.dir, 1)
+        self.assertEqual(list(stale), ["20240201-000000"])
+        self.assertEqual([p.name for p in stale["20240201-000000"]], ["a.md.bak-20240201-000000"])
+        self.assertEqual(list(deploy.stale_backups(self.dir, 0)), ["20240201-000000", "20240301-000000"])
+        self.assertEqual(deploy.stale_backups(self.dir, 2), {})
+        self.assertEqual(deploy.stale_backups(self.dir, 3), {})
+
+    def test_missing_dir_is_empty(self):
+        self.assertEqual(deploy.stale_backups(self.dir / "none", 1), {})
+
+
+class BackupNameTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="aw-backup-name-test-"))
+        self.addCleanup(shutil.rmtree, self.home, True)
+
+    def deployer(self, dry_run):
+        return deploy.Deployer(deploy.TOOLS["claude-code"], self.home / ".claude", profile="claude",
+                               link=False, dry_run=dry_run, hook=True, stamp="20240101-000000")
+
+    def test_same_name_twice_in_one_run_keeps_both(self):
+        first = self.home / "a" / "x.py"
+        second = self.home / "b" / "x.py"
+        for path in (first, second):
+            path.parent.mkdir()
+            path.write_text(path.parent.name, encoding="utf-8")
+        deployer = self.deployer(dry_run=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            deployer._backup(first)
+            deployer._backup(second)
+        backups = self.home / ".claude" / ".deploy-backups"
+        self.assertEqual({p.name: p.read_text(encoding="utf-8") for p in backups.iterdir()},
+                         {"x.py.bak-20240101-000000": "a", "x.py~2.bak-20240101-000000": "b"})
+        # Both belong to the same run, so pruning treats them as one.
+        self.assertEqual(deploy.stale_backups(backups, 0), {})
+
+    def test_dry_run_reserves_names_without_writing(self):
+        path = self.home / "x.py"
+        path.write_text("a", encoding="utf-8")
+        deployer = self.deployer(dry_run=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            deployer._backup(path)
+        self.assertEqual(deployer.backups, {"x.py.bak-20240101-000000"})
+        self.assertFalse((self.home / ".claude").exists())
+        self.assertTrue(path.exists())
+
+
+class HarnessNotesTests(unittest.TestCase):
+    def test_every_tool_has_notes(self):
+        # A missing file renders an empty "This harness" section without any error.
+        for name in deploy.TOOLS:
+            with self.subTest(tool=name):
+                notes = deploy.ADAPTERS / name / deploy.HARNESS_NOTES_FILE
+                self.assertTrue(notes.is_file() and notes.read_text(encoding="utf-8").strip(), notes)
+
+
+class ToolHomeTests(unittest.TestCase):
+    def test_home_is_parent_and_root_is_rejected(self):
+        base = Path(tempfile.gettempdir()).resolve()
+        self.assertEqual(deploy.TOOLS["claude-code"].home(base / "h" / ".claude"), base / "h")
+        self.assertEqual(deploy.TOOLS["opencode"].home(base / "h" / ".config" / "opencode"), base / "h")
+        root = Path(base.anchor)
+        for tool, target in (("claude-code", root), ("claude-code", root / ".claude"),
+                             ("opencode", root / ".config" / "opencode")):
+            with self.assertRaisesRegex(ValueError, "too shallow"):
+                deploy.TOOLS[tool].home(target)
+
+
+class SplitFrontmatterTests(unittest.TestCase):
+    def test_parses_key_values_and_body(self):
+        meta, body = deploy.split_frontmatter("---\nname: x\ndescription: a: b\n---\n\nbody\n")
+        self.assertEqual(meta, {"name": "x", "description": "a: b"})
+        self.assertEqual(body, "body")
+
+    def test_errors_name_the_file_and_the_problem(self):
+        cases = {
+            "# no frontmatter\n": "roles/x.md: no '---' frontmatter block at the top",
+            "---\nname: x\n": "roles/x.md: frontmatter block is not closed",
+            "---\nname: x\njust words\n---\nbody": "roles/x.md: frontmatter line 3 is not `key: value`: 'just words'",
+        }
+        for text, message in cases.items():
+            with self.subTest(text=text):
+                with self.assertRaises(deploy.FrontmatterError) as ctx:
+                    deploy.split_frontmatter(text, "roles/x.md")
+                self.assertIn(message, str(ctx.exception))
+
+    def test_render_agent_error_names_role_file(self):
+        with self.assertRaisesRegex(deploy.FrontmatterError, "^core/roles/bad.md: "):
+            deploy.render_agent(deploy.TOOLS["codex"], "body only", "m", "", Path("t"),
+                                source="core/roles/bad.md")
 
 
 class RenderAgentTests(unittest.TestCase):
