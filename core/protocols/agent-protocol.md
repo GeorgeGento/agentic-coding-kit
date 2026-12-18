@@ -21,4 +21,4 @@ DEVIATIONS:  anything that differs from the brief, and why
 OPEN:        questions, risks, follow-ups; things noticed but not changed
 ```
 
-Never claim "tests pass" without EVIDENCE. Never report done with failing or missing tests.
+Never claim "tests pass" without EVIDENCE, or done with failing, missing or weakened tests.

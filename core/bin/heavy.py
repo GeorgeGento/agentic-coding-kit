@@ -31,7 +31,9 @@ A command that runs `cargo` also starts `cargo_prune.py --auto` in the backgroun
 Output: the command's full output goes to a log file and a structured summary
 (heavy_parsers.py) is printed instead: one line on success, the failures with
 file:line otherwise. The exit code is always the command's own. Nested calls
-(AW_HEAVY_HELD=1) stay raw so the outer call summarizes once.
+(AW_HEAVY_HELD=1) stay raw so the outer call summarizes once. Secrets in the
+captured output are masked (redact.py) in both the summary and the log; raw
+output (`--raw`, HEAVY_RAW=1) streams straight through and is not masked here.
 
 A slot is `<dir>/slot-<i>.lock`. On POSIX it is held by a workload supervisor:
 if the calling wrapper is killed, the supervisor stops its descendants before
@@ -549,7 +551,7 @@ def _start_cargo_prune() -> None:
 def _run_summarized(shell: str, command: str) -> int:
     """Run with output captured to a log, then print the structured summary."""
     try:
-        log_path = _new_log_path(command)
+        log_path = _new_log_path(_mask(command))  # the file name is built from the command
         handle = open(log_path, "wb")
     except OSError as exc:
         print(f"[heavy] log dir unavailable ({exc}); showing raw output.", file=sys.stderr)
@@ -558,13 +560,48 @@ def _run_summarized(shell: str, command: str) -> int:
     with handle:
         code = _run_queued(shell, command, handle)
     seconds = time.monotonic() - started
-    text = log_path.read_text(encoding="utf-8", errors="replace")
+    text = _masked_log(log_path, log_path.read_text(encoding="utf-8", errors="replace"))
     if code in QUEUE_EXIT_CODES:
         _write_utf8(sys.stderr, text)  # the queue's own messages, short and already actionable
     else:
-        _write_utf8(sys.stdout, _summary(command, text, code, seconds, log_path) + "\n")
+        # Masked again as a whole: the summary header echoes the command.
+        _write_utf8(sys.stdout, _mask(_summary(command, text, code, seconds, log_path)) + "\n")
     _prune_logs(log_path.parent, _log_keep())
     return code
+
+
+_mask_warned = False
+
+
+def _mask(text: str) -> str:
+    """`text` with secrets masked (redact.py).
+
+    If masking fails the text is returned as it is, with one warning per run: a redactor
+    bug must not hide a test failure.
+    """
+    global _mask_warned
+    try:
+        import redact
+        settings = redact.load_settings()
+        if not redact.is_enabled(settings):
+            return text
+        return redact.redact_text(text, redact.compile_allow(settings.get("allow")))[0]
+    except Exception as exc:  # no redact.py beside this script (older deploy), or a redactor bug
+        if not _mask_warned:
+            print(f"[heavy] output NOT masked ({type(exc).__name__}: {exc}).", file=sys.stderr)
+            _mask_warned = True
+        return text
+
+
+def _masked_log(log_path: Path, text: str) -> str:
+    """Mask the captured output and rewrite the log file when anything was masked."""
+    masked = _mask(text)
+    if masked != text:
+        try:
+            log_path.write_text(masked, encoding="utf-8")
+        except OSError as exc:
+            print(f"[heavy] log NOT masked ({exc}): {log_path.as_posix()}", file=sys.stderr)
+    return masked
 
 
 def _write_utf8(stream, text: str) -> None:

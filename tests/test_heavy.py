@@ -454,6 +454,28 @@ class SummaryRunTests(unittest.TestCase):
         self.assertIn("exit 4", proc.stdout)
         self.assertIn("something broke", proc.stdout)
 
+    SECRET_COMMAND = "echo 'db postgres://app:hunter2secret@db.local/shop broke: Error code 9'; exit 4"
+
+    def test_secrets_are_masked_in_summary_log_and_log_name(self):
+        proc = self._run(self.SECRET_COMMAND)
+        self.assertEqual(proc.returncode, 4)
+        self.assertIn("[redacted:password]", proc.stdout)
+        self.assertNotIn("hunter2secret", proc.stdout)  # neither in the output nor in the echoed command
+        log = self._log_files()[0]
+        self.assertNotIn("hunter2secret", log.read_text(encoding="utf-8"))
+        self.assertIn("db.local", log.read_text(encoding="utf-8"))  # the host stays readable
+        self.assertNotIn("hunter2secret", log.name)
+
+    def test_masking_can_be_turned_off_in_settings(self):
+        self.settings.write_text("[redact]\nenabled = false\n", encoding="utf-8")
+        proc = self._run(self.SECRET_COMMAND)
+        self.assertIn("hunter2secret", proc.stdout)
+
+    def test_allow_list_keeps_a_value_unmasked(self):
+        self.settings.write_text('[redact]\nallow = ["hunter2secret"]\n', encoding="utf-8")
+        proc = self._run(self.SECRET_COMMAND)
+        self.assertIn("hunter2secret", proc.stdout)
+
     def test_raw_flag_and_env_print_raw_output(self):
         for flags, extra in ((("--raw",), {}), ((), {heavy.ENV_RAW: "1"})):
             with self.subTest(flags=flags, extra=extra):

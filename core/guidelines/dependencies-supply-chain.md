@@ -42,6 +42,8 @@ Before installing any package, verify **all** of:
 5. **Official/canonical** — prefer the official org (`@nestjs/*`, `@angular/*`) over third-party wrappers.
 6. **Minimal transitive bloat** — if a 10-line utility pulls 200 subdeps, find a leaner option or inline it.
 
+**A name from memory is unverified.** Models invent package names that sound right, and attackers register them. Before installing, confirm on the registry that the package exists and is the one you mean (owner, repository link, age, downloads); before calling an API you haven't seen used in this repo, check it in the installed version's types or docs.
+
 Red flags that force a reject: typosquat-looking name, single author with no org, <50 stars, last publish >2 years ago, "no fix available" advisory, license ambiguity.
 
 Extra rules when **adding or recommending a new direct dependency**:

@@ -6,7 +6,10 @@ Renders core/ (rules, guidelines, roles, protocols, skills) for one harness:
   claude-code -> ~/.claude : CLAUDE.md (@imports), agents/<role>.md, skills/,
                              a PreToolUse hook routing heavy commands to the queue,
                              a SessionStart hook reporting leftover agent worktrees,
-                             the Lead model in settings.json when the user chose one
+                             a PreToolUse guard hook (secret files, destructive commands),
+                             a PostToolUse hook masking secrets in tool output,
+                             the Lead model in settings.json when the user chose one,
+                             the harness sandbox when settings.toml asks for it
   codex       -> ~/.codex  : AGENTS.md (always-loaded files inlined),
                              agents/<role>.toml, skills in ~/.agents/skills,
                              the queue's lock dir and the memory dir made writable in its
@@ -61,7 +64,8 @@ RULES_FILE = CORE / "rules.md"
 AGENT_PROTOCOL = CORE / "protocols" / "agent-protocol.md"
 # Deployed together to ~/.agent-workflows/bin/ (heavy.py imports heavy_parsers).
 BIN_SCRIPTS = ("heavy.py", "heavy_parsers.py", "worktrees.py", "codegraph.py",
-               "refs.py", "refs.example.toml", "guardrails.py", "docs_check.py", "cargo_prune.py")
+               "refs.py", "refs.example.toml", "guardrails.py", "docs_check.py", "cargo_prune.py",
+               "guard.py", "redact.py")
 
 # core/ dirs the repo fully owns -> replaced wholesale at <target>/<name>.
 OWNED_DIRS = ("guidelines", "roles", "protocols")
@@ -117,6 +121,14 @@ HOOK_MATCHER = "Bash|PowerShell"
 OPENCODE_PLUGIN = ADAPTERS / "opencode" / "plugins" / "heavy-queue.js"
 HOOK_ID = "heavy.py\" hook"  # identifies our hook entry inside settings.json
 SESSION_HOOK_ID = "worktrees.py\" list"  # identifies our SessionStart hook entry
+GUARD_HOOK_ID = "guard.py\" hook"  # identifies our guard entry (PreToolUse)
+GUARD_MATCHER = "Read|Edit|Write|Grep|Bash|PowerShell"
+REDACT_HOOK_ID = "redact.py\" hook"  # identifies our redactor entry (PostToolUse)
+# File reads are left out on purpose: a masked line would no longer match the file on the next edit.
+REDACT_MATCHER = "Bash|PowerShell|Grep|WebFetch|WebSearch|mcp__.*"
+# Second layer under the guard, for stores no project needs the agent to read. `.env` is not
+# listed: a deny rule can't be lifted per project and would also block `.env.example`.
+SECRET_STORE_DENY = ("Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.gnupg/**)")
 CODEX_SANDBOX_TABLE = "sandbox_workspace_write"
 CODEX_SANDBOX_HEADER = re.compile(rf"^\[{CODEX_SANDBOX_TABLE}\][ \t]*(#.*)?$", re.MULTILINE)
 INLINE_WRITABLE_ROOTS = re.compile(
@@ -185,6 +197,7 @@ class Settings:
     lead_chosen: bool  # True when the user's settings.toml names the Lead model
     auto_compact_window: int | None = None  # subagent auto-compact window (Claude Code only)
     backup_keep: int = DEFAULT_BACKUP_KEEP  # deploy runs kept in .deploy-backups/
+    sandbox: bool = False  # turn the harness's OS sandbox on (Claude Code; macOS, Linux, WSL2)
 
 
 class SettingsError(ValueError):
@@ -209,6 +222,8 @@ def validate_user_settings(user: dict) -> None:
             kind = "a number" if float in types else "an integer"
             bounds = f"from {low} to {high}" if high is not None else f">= {low}"
             raise SettingsError(f"{key} must be {kind} {bounds}, got {value!r}")
+    if not isinstance(user.get("sandbox", False), bool):
+        raise SettingsError(f"sandbox must be true or false, got {user['sandbox']!r}")
 
 
 def resolve_settings(tool_name: str, profile: dict, user: dict,
@@ -235,7 +250,8 @@ def resolve_settings(tool_name: str, profile: dict, user: dict,
     window = user.get("auto_compact_window") or profile.get("auto_compact_window")
     return Settings(models, int(max_parallel), bool(user_models.get(MAIN_SESSION_ROLE)),
                     int(window) if window else None,
-                    user.get("deploy_backup_keep", DEFAULT_BACKUP_KEEP))
+                    user.get("deploy_backup_keep", DEFAULT_BACKUP_KEEP),
+                    user.get("sandbox", False))
 
 
 class FrontmatterError(ValueError):
@@ -346,8 +362,14 @@ def render_agent(tool: Tool, role_text: str, model: str, protocol_text: str,
     return f"---\n{front}\nmodel: {model or 'inherit'}{window_line}\n---\n\n{instructions}"
 
 
-def hook_command(heavy_path: Path) -> str:
-    return f'"{Path(sys.executable).as_posix()}" "{heavy_path.as_posix()}" hook'
+def hook_command(script_path: Path) -> str:
+    """`"<python>" "<script>" hook`: the hook entry point of heavy.py, guard.py and redact.py."""
+    return f'"{Path(sys.executable).as_posix()}" "{script_path.as_posix()}" hook'
+
+
+def sandbox_supported() -> bool:
+    """Whether the harness's OS sandbox can run here (not on native Windows)."""
+    return os.name != "nt"
 
 
 def session_hook_command(worktrees_path: Path) -> str:
@@ -374,13 +396,47 @@ def merge_hook(settings: dict, command: str) -> dict:
 
 
 def merge_settings(settings: dict, hook_cmd: str, session_cmd: str,
-                   lead_model: str | None) -> dict:
-    """Return settings with both our hooks and (if given) the Lead model; input not mutated."""
+                   lead_model: str | None, *, guard_cmd: str | None = None,
+                   redact_cmd: str | None = None, sandbox: bool = False) -> dict:
+    """Return settings with our hooks and (if given) the Lead model; input not mutated.
+
+    `guard_cmd` adds the guard hook and the secret-store deny rules, `redact_cmd` the
+    redactor hook, `sandbox` turns the harness sandbox on. The user's own hooks, deny
+    rules and an explicit `sandbox.enabled` are kept.
+    """
     merged = merge_hook(settings, hook_cmd)
     _upsert_command_hook(merged, "SessionStart", SESSION_HOOK_ID, session_cmd, None)
+    if guard_cmd:
+        _upsert_command_hook(merged, "PreToolUse", GUARD_HOOK_ID, guard_cmd, GUARD_MATCHER)
+        deny = merged.setdefault("permissions", {}).setdefault("deny", [])
+        deny.extend(rule for rule in SECRET_STORE_DENY if rule not in deny)
+    if redact_cmd:
+        _upsert_command_hook(merged, "PostToolUse", REDACT_HOOK_ID, redact_cmd, REDACT_MATCHER)
+    if sandbox:
+        merged.setdefault("sandbox", {}).setdefault("enabled", True)
     if lead_model:
         merged["model"] = lead_model
     return merged
+
+
+def settings_shape_error(settings: object) -> str | None:
+    """Why a harness settings.json can't be merged into (a key we extend has the wrong type), else None.
+
+    Example:
+        >>> settings_shape_error({"permissions": {"deny": "Read(x)"}})
+        '"permissions.deny" is not a list'
+    """
+    if not isinstance(settings, dict):
+        return "the top level is not an object"
+    for key in ("hooks", "permissions", "sandbox"):
+        if key in settings and not isinstance(settings[key], dict):
+            return f'"{key}" is not an object'
+    for event, entries in settings.get("hooks", {}).items():
+        if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+            return f'"hooks.{event}" is not a list of objects'
+    if not isinstance(settings.get("permissions", {}).get("deny", []), list):
+        return '"permissions.deny" is not a list'
+    return None
 
 
 def _upsert_command_hook(settings: dict, event: str, hook_id: str, command: str,
@@ -652,19 +708,30 @@ class Deployer:
                                          self.shared / "bin" / "heavy.py")
         self._write(self.target / "plugins" / OPENCODE_PLUGIN.name, content)
 
-    def deploy_hook(self, lead_model: str | None) -> None:
+    def deploy_hook(self, lead_model: str | None, sandbox: bool = False) -> None:
         settings_path = self.target / "settings.json"
         settings = {}
         if settings_path.exists():
             try:
                 settings = json.loads(settings_path.read_text(encoding="utf-8"))
             except json.JSONDecodeError as exc:
-                self.warn(f"{settings_path} is not valid JSON ({exc}); queue hook NOT installed",
-                          required=True)
+                self.warn(f"{settings_path} is not valid JSON ({exc}); queue hook NOT installed "
+                          "(nor the guard and redactor hooks)", required=True)
                 return
-        merged = merge_settings(settings, hook_command(self.shared / "bin" / "heavy.py"),
-                                session_hook_command(self.shared / "bin" / "worktrees.py"),
-                                lead_model)
+        shape_error = settings_shape_error(settings)
+        if shape_error:
+            self.warn(f"{settings_path}: {shape_error}; queue hook NOT installed "
+                      "(nor the guard and redactor hooks)", required=True)
+            return
+        if sandbox and not sandbox_supported():
+            self.warn("sandbox = true in settings.toml, but the harness sandbox runs on macOS, "
+                      "Linux and WSL2 only; not enabled on native Windows")
+            sandbox = False
+        bin_dir = self.shared / "bin"
+        merged = merge_settings(settings, hook_command(bin_dir / "heavy.py"),
+                                session_hook_command(bin_dir / "worktrees.py"), lead_model,
+                                guard_cmd=hook_command(bin_dir / "guard.py"),
+                                redact_cmd=hook_command(bin_dir / "redact.py"), sandbox=sandbox)
         if merged == settings:
             self.log(f"ok      {settings_path} (hooks and model already present)")
             return
@@ -732,8 +799,10 @@ class Deployer:
         if not self.dry:
             path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
         model = f"; model {settings['model']}" if settings.get("model") else ""
+        sandbox = "; sandbox on" if settings.get("sandbox", {}).get("enabled") else ""
         self.log(f"hook    {path} (PreToolUse {HOOK_MATCHER} -> heavy queue; "
-                 f"SessionStart -> leftover worktrees{model})")
+                 f"SessionStart -> leftover worktrees; PreToolUse -> guard; "
+                 f"PostToolUse -> redactor{model}{sandbox})")
 
     def run(self) -> int:
         """Deploy everything; return 0, or EXIT_INCOMPLETE when a required step was skipped."""
@@ -759,7 +828,8 @@ class Deployer:
         self.deploy_bin()
         self.deploy_memory()
         if self.hook and self.tool.hook == "settings":
-            self.deploy_hook(models.get(MAIN_SESSION_ROLE) if settings.lead_chosen else None)
+            self.deploy_hook(models.get(MAIN_SESSION_ROLE) if settings.lead_chosen else None,
+                             settings.sandbox)
         elif self.hook and self.tool.hook == "plugin":
             self.deploy_plugin()
         elif self.hook and self.tool.hook == "sandbox":

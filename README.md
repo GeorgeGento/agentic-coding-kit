@@ -6,7 +6,8 @@ A portable setup for AI coding agents (**Claude Code, Codex, opencode**, and loc
 - topic guidelines that load **on demand**;
 - a flat **agent setup**: the Lead plans and builds, executors take parallel work, specialists check it, and the Lead audits once;
 - a machine-wide **queue for heavy commands**, so parallel agents don't freeze the PC, which also turns raw test/build output into short summaries;
-- **agent worktree cleanup**, so isolated agent work never piles up on disk.
+- **agent worktree cleanup**, so isolated agent work never piles up on disk;
+- **safety guards**: a guard that blocks secret-file reads and asks before destructive commands, and a redactor that masks secrets and personal data before the model sees them.
 
 One source in `core/` is rendered for each tool by `deploy.py`. Works on Windows, macOS and Linux.
 
@@ -19,8 +20,8 @@ One source in `core/` is rendered for each tool by `deploy.py`. Works on Windows
 | `core/guidelines/languages/` | Language-specific rules (on demand): `README.md` index → one file per language (`javascript-typescript.md`, …) |
 | `core/roles/` | `lead` (your main session, loads every session); `executor`, `escalation` and the specialists `reviewer` / `security` / `tester` / `e2e` / `ui-ux` (rendered as subagents) |
 | `core/protocols/` | `hierarchy.md` (roles, briefs, the three-stage audit, worktree lifecycle; read by the Lead) · `agent-protocol.md` (the short part inlined into every agent) · `task-types.md` (feature, analyze, review, security, implement, test, refactor) · `teams.md` (multi-agent mechanics: `.team/` state, adversarial verify, dedup, stop conditions) |
-| `core/skills/` | Harness-neutral skills (`ionic-capacitor`, vendored; `code-guardrails`) |
-| `core/bin/` | `heavy.py` (heavy-command queue) + `heavy_parsers.py` (output summaries) · `worktrees.py` (agent worktree list/apply/clean) · `codegraph.py` (code-only graphify graph, for orientation) · `guardrails.py` (measure code size/complexity with the project's own linters, for the `code-guardrails` skill) · `refs.py` + `refs.example.toml` (complete whole-word usage search across repos, with cross-language links from a per-repo `refs.toml`) · `docs_check.py` (README map gate: links, reachability from the root, opening block; shrink-only baseline). Python stdlib only |
+| `core/skills/` | Harness-neutral skills (`ionic-capacitor`, vendored; `code-guardrails`; `db-query`) |
+| `core/bin/` | `heavy.py` (heavy-command queue) + `heavy_parsers.py` (output summaries) · `worktrees.py` (agent worktree list/apply/clean) · `codegraph.py` (code-only graphify graph, for orientation) · `guardrails.py` (measure code size/complexity with the project's own linters, for the `code-guardrails` skill) · `refs.py` + `refs.example.toml` (complete whole-word usage search across repos, with cross-language links from a per-repo `refs.toml`) · `docs_check.py` (README map gate: links, reachability from the root, opening block; shrink-only baseline) · `guard.py` (blocks secret-file reads, asks before destructive commands and uploads) · `redact.py` (masks secrets and personal data in tool output, queue logs, database rows and the staged diff). Python stdlib only |
 | `adapters/claude-code/` | Claude-only extras: the `/setup` skill, `bin/session_cost.py` (token use per session and agent from the local logs) |
 | `adapters/opencode/` | opencode plugin that routes heavy commands to the queue |
 | `profiles/*.toml` | Role → model defaults and `max_parallel`: `claude`, `openai` (Codex), `opencode`, `local` |
@@ -62,6 +63,7 @@ What each tool gets:
 | Role agents | `agents/<role>.md` (`model:`) | `agents/<role>.toml` (`model`, `developer_instructions`) | `agents/<role>.md` (`mode: subagent`, `model: provider/id`) |
 | Skills | `~/.claude/skills/` (+ `/setup`) | `~/.agents/skills/` | `~/.config/opencode/skills/` |
 | Heavy queue | PreToolUse hook merged into `settings.json` (+ a SessionStart hook reporting leftover agent worktrees) | instruction (agents call `heavy.py`); lock dir added to `[sandbox_workspace_write] writable_roots` in `config.toml` | `plugins/heavy-queue.js` |
+| Safety guards | `PreToolUse` guard hook + `PostToolUse` redactor hook + deny rules for `~/.ssh`, `~/.aws`, `~/.gnupg` in `settings.json`; the harness sandbox when `sandbox = true` | rules, the `db-query` skill and the scripts only (no hooks) | rules, skill and scripts only (no plugin yet) |
 | Personal memory | `@~/.agent-memory/MEMORY.md` import (live) | "read `~/.agent-memory/MEMORY.md` at session start" line; memory dir added to `writable_roots` | same instruction line as Codex |
 
 The instructions file is always **rendered** (never symlinked). After editing `core/rules.md`, re-run the deploy.
@@ -119,6 +121,52 @@ python3 ~/.agent-workflows/bin/heavy.py run --shell bash -- "npm test"        # 
 
 Claude Code: the hook rewrites matching `Bash`/`PowerShell` commands. Normal permission prompts still apply to the rewritten command.
 
+## Safety guards
+
+Rules in text depend on the model obeying them. These two scripts enforce the ones that matter most. They are silent during ordinary work and cost no context.
+
+**Guard** (`guard.py`, Claude Code `PreToolUse` hook). A block always says what to do instead.
+
+| Rule | What it catches | Decision |
+| --- | --- | --- |
+| `env-file` | read, edit or print of `.env*` (`.env.example`, `.sample`, `.template` stay readable; writing `.env` from the example is fine) | deny |
+| `secret-file` | `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `.netrc`, `credentials*`, `secrets.*`, anything in `.ssh`, `.aws`, `.gnupg` | deny |
+| `env-dump` | bare `env` / `printenv` / `set`, `Get-ChildItem Env:`, `docker compose config` (piped into a search, as in `env \| grep NODE`, is fine: the redactor masks secret-named lines) | deny |
+| `delete-outside` | recursive delete outside the project, of a home or drive root, or of a parent of the project (inside the temp folder is fine) | deny |
+| `delete-recursive` | recursive delete inside the project | asks you |
+| `db-destructive` | `DROP`, `TRUNCATE`, `DELETE` without `WHERE`, `FLUSHALL`, `dropDatabase()` run through a database client (`psql`, `mysql`, `mongosh`, `redis-cli`, …) or an inline script; `prisma migrate reset` and similar. A commit message or a migration file that mentions them is not a run | asks you |
+| `git-destructive` | `push --force`, `reset --hard`, `clean -f`, `add -A`, `add .` | asks you |
+| `infra-destroy` | `terraform`/`pulumi destroy`, `kubectl delete`, cloud CLI deletes, docker volume removal (`docker compose down -v` included) | asks you |
+| `upload` | a file or piped output sent to a remote host (`curl -d @file`, `-F x=@file`, `scp`, `-InFile`); `localhost` is fine | asks you |
+
+Allow a rule for one project in `~/.agent-memory/settings.toml` (outside every repo on purpose: a cloned repo must not be able to switch its own guard off):
+
+```toml
+[guard.projects."C:/code/my-app"]
+allow = ["env-file"]
+```
+
+`[guard] enabled = false` turns it off. A guard that crashes asks you instead of passing or blocking.
+
+**Redactor** (`redact.py`). Masked values become `[redacted:<type>]`.
+
+- Claude Code `PostToolUse` hook on shell, search, web and MCP results. File reads are not rewritten (a masked line would break the next edit of that file; secret files are blocked by the guard).
+- The heavy queue's summaries and log files.
+- `redact.py rows`: database rows as JSON, masked by column name (email, phone, password, token, address, …) and then by pattern. Prints nothing when the input is not JSON.
+- `redact.py check --staged`: secrets in the staged diff as `file:line type`, exit 1.
+- Catches private keys, JWTs, vendor-prefixed API keys, `Authorization` header values, connection-string passwords, `KEY=value` and `key: value` pairs named like a secret, emails, international phone numbers written with separators, valid IBANs. Leaves git hashes, UUIDs, ids, and settings that only describe a secret (`TOKEN_TTL`, `SECRET_NAME`) alone.
+- `[redact] allow = ["<literal or regex>"]` keeps a value (fixtures, public keys); `enabled = false` turns the hook and the queue masking off.
+
+**Limits, stated plainly:**
+
+- The guard matches known command shapes. A script that opens a secret file itself, or an unusual shell form, gets through. It is one layer, with the deny rules as a second.
+- The redactor matches known shapes. A secret with no recognisable shape and personal data in free text (names, addresses) are not caught.
+- The redactor changes what the model sees. If you turned on the harness's own telemetry export, that still records the original output.
+- Raw queue output (`--raw`, `HEAVY_RAW=1`) streams straight through unmasked by the queue (the hook still masks it in Claude Code).
+- Codex and opencode get no enforcement yet: only the rules, the `db-query` skill and the scripts.
+
+**Sandbox (optional).** `sandbox = true` in `settings.toml` turns on Claude Code's OS sandbox for shell commands (file and network limits enforced by the operating system, so it also stops what the guard's patterns miss). It runs on macOS, Linux and WSL2; on native Windows deploy skips it with a warning. An explicit `sandbox.enabled` already in `settings.json` is kept.
+
 ## Where the tokens go (Claude Code)
 
 ```sh
@@ -156,6 +204,7 @@ A skill is a folder with a `SKILL.md` (frontmatter: `name`, `description`). Clau
 
 - **`ionic-capacitor`** (bundled, vendored, MIT): Ionic + Capacitor patterns, dormant until an Ionic project triggers it.
 - **`code-guardrails`** (bundled): turns on size, complexity and cycle limits in any repo, measured with the project's own linters, today's offenders baselined so only new problems fail.
+- **`db-query`** (bundled): query or script against a project's database without reading its secrets: reuse the project's own config loader, print the target, read-only by default, rows through the redactor. Step-by-step reference included for smaller models.
 - **`/setup`** (Claude Code only): installs the curated stack skills and subagents, fetched fresh from source.
   - Defaults: `angular-developer`, `frontend-design`, `webapp-testing`, `modern-web-guidance`, `typescript-pro`, `nestjs-expert`, `caveman`, `graphify`. `modern-web-guidance` (Google Chrome, pinned) holds the web-platform guides, read offline; `chrome-extensions` from the same repo is opt-in. `caveman` is the terse-tone skill, on by default via `core/rules.md` when installed; turn it off with "stop caveman". `graphify` builds a queryable knowledge graph of a folder, used for orientation; `refs.py` (not the graph) answers "what does changing X touch".
   - Opt-in catalog (`/setup --list`): React, Vue, JS, Electron, Flutter, quality reviewers, and more.

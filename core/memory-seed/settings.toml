@@ -29,6 +29,25 @@
 # `autoCompactWindow`, range 100000-1000000).
 # auto_compact_window = 700000
 
+# The harness's own OS sandbox for shell commands (file and network limits). Supported on
+# macOS, Linux and WSL2; deploy skips it with a warning on native Windows.
+# sandbox = true
+
+# Guard (guard.py): blocks reads of .env and key files, asks before destructive commands and
+# uploads. Rule names: env-file, secret-file, env-dump, delete-outside, delete-recursive,
+# db-destructive, git-destructive, infra-destroy, upload. Allow a rule for one project by
+# its path; this lives here, outside every repo, so a repo can't switch its own guard off.
+# [guard]
+# enabled = true
+# [guard.projects."/path/to/project"]
+# allow = ["env-file"]
+
+# Redactor (redact.py): masks secrets and personal data in tool output, heavy-queue logs
+# and database rows. `allow` lists values that look secret but are not (literal or regex).
+# [redact]
+# enabled = true
+# allow = ["sk-test-fixture-key"]
+
 # Models per tool and role. Setting `lead` for claude-code also writes it into
 # ~/.claude/settings.json. Specialists without their own key use `specialist`.
 # [models.claude-code]

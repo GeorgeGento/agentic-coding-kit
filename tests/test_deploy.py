@@ -6,6 +6,7 @@ Every deploy goes into a throwaway fake home, never the real ~/.claude etc.
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -181,6 +182,48 @@ class ClaudeCodeDeployTests(DeployCase):
         self.assertEqual(ours[0]["matcher"], "Bash|PowerShell")
         self.assertTrue(list((self.target / ".deploy-backups").glob("settings.json.bak-*")))
 
+    def test_guard_and_redactor_hooks_point_at_the_deployed_scripts(self):
+        self.assertOk(self.deploy("claude-code", self.target))
+        self.assertOk(self.deploy("claude-code", self.target))
+        settings = json.loads((self.target / "settings.json").read_text(encoding="utf-8"))
+        bin_dir = (self.home / ".agent-workflows" / "bin").as_posix()
+        guards = [e for e in settings["hooks"]["PreToolUse"] if deploy.GUARD_HOOK_ID in e["hooks"][0]["command"]]
+        self.assertEqual(len(guards), 1)
+        self.assertIn(f'"{bin_dir}/guard.py" hook', guards[0]["hooks"][0]["command"])
+        redactors = settings["hooks"]["PostToolUse"]
+        self.assertEqual(len(redactors), 1)
+        self.assertIn(f'"{bin_dir}/redact.py" hook', redactors[0]["hooks"][0]["command"])
+        self.assertEqual(settings["permissions"]["deny"], list(deploy.SECRET_STORE_DENY))
+        self.assertNotIn("sandbox", settings)  # off unless settings.toml asks for it
+
+    def test_deployed_guard_denies_env_read_and_stays_silent_for_the_example(self):
+        self.assertOk(self.deploy("claude-code", self.target))
+        settings = json.loads((self.target / "settings.json").read_text(encoding="utf-8"))
+        command = next(e["hooks"][0]["command"] for e in settings["hooks"]["PreToolUse"]
+                       if deploy.GUARD_HOOK_ID in e["hooks"][0]["command"])
+        env = {**os.environ, "AW_SETTINGS": str(self.home / "none.toml")}
+
+        def run(file_path):
+            payload = json.dumps({"tool_name": "Read", "cwd": str(self.home), "tool_input": {"file_path": file_path}})
+            return subprocess.run(command, input=payload, capture_output=True, text=True, shell=True,
+                                  timeout=RUN_TIMEOUT, env=env).stdout
+
+        decision = json.loads(run(str(self.home / ".env")))["hookSpecificOutput"]
+        self.assertEqual(decision["permissionDecision"], "deny")
+        self.assertEqual(run(str(self.home / ".env.example")), "")
+
+    def test_sandbox_setting_is_applied_where_supported_and_warned_about_elsewhere(self):
+        self.write_settings("sandbox = true\n")
+        result = self.deploy("claude-code", self.target)
+        self.assertOk(result)
+        settings = json.loads((self.target / "settings.json").read_text(encoding="utf-8"))
+        if deploy.sandbox_supported():
+            self.assertEqual(settings["sandbox"], {"enabled": True})
+        else:
+            self.assertNotIn("sandbox", settings)
+            self.assertIn("not enabled on native Windows", result.stdout)
+            self.assertIn("Done with 1 warning(s)", result.stdout)
+
     def test_invalid_settings_json_is_left_untouched(self):
         self.target.mkdir(parents=True)
         (self.target / "settings.json").write_text("{ not json", encoding="utf-8")
@@ -188,6 +231,15 @@ class ClaudeCodeDeployTests(DeployCase):
         self.assertIncomplete(result)
         self.assertIn("queue hook NOT installed", result.stdout)
         self.assertEqual((self.target / "settings.json").read_text(encoding="utf-8"), "{ not json")
+
+    def test_settings_json_of_an_unexpected_shape_is_left_untouched(self):
+        self.target.mkdir(parents=True)
+        original = json.dumps({"permissions": ["Read(x)"], "theme": "dark"})
+        (self.target / "settings.json").write_text(original, encoding="utf-8")
+        result = self.deploy("claude-code", self.target)
+        self.assertIncomplete(result)
+        self.assertIn('"permissions" is not an object', result.stdout)
+        self.assertEqual((self.target / "settings.json").read_text(encoding="utf-8"), original)
 
     def test_no_hook_flag_skips_settings(self):
         self.assertOk(self.deploy("claude-code", self.target, "--no-hook"))
@@ -807,6 +859,58 @@ class MergeHookTests(unittest.TestCase):
         self.assertEqual(json.dumps(original), snapshot)
         self.assertEqual(merged["hooks"]["PreToolUse"][0]["hooks"][0]["command"], '"new" "x/heavy.py" hook')
         self.assertEqual(len(merged["hooks"]["PreToolUse"]), 1)
+
+
+class MergeSettingsTests(unittest.TestCase):
+    GUARD = '"py" "x/guard.py" hook'
+    REDACT = '"py" "x/redact.py" hook'
+
+    def merge(self, settings, **extra):
+        return deploy.merge_settings(settings, '"py" "x/heavy.py" hook', '"py" "x/worktrees.py" list --quiet',
+                                     None, **extra)
+
+    def test_guard_and_redactor_are_added_once_and_user_rules_kept(self):
+        user = {"permissions": {"allow": ["Bash(ls:*)"], "deny": ["Read(./private/**)", "Read(~/.ssh/**)"]}}
+        snapshot = json.dumps(user)
+        once = self.merge(user, guard_cmd=self.GUARD, redact_cmd=self.REDACT)
+        twice = self.merge(once, guard_cmd=self.GUARD, redact_cmd=self.REDACT)
+        self.assertEqual(json.dumps(user), snapshot)  # input not mutated
+        self.assertEqual(once, twice)
+        guards = [e for e in once["hooks"]["PreToolUse"] if deploy.GUARD_HOOK_ID in e["hooks"][0]["command"]]
+        self.assertEqual([e["matcher"] for e in guards], [deploy.GUARD_MATCHER])
+        self.assertEqual([e["matcher"] for e in once["hooks"]["PostToolUse"]], [deploy.REDACT_MATCHER])
+        self.assertEqual(once["permissions"]["allow"], ["Bash(ls:*)"])
+        self.assertEqual(once["permissions"]["deny"],
+                         ["Read(./private/**)", "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.gnupg/**)"])
+
+    def test_without_the_commands_nothing_is_added(self):
+        merged = self.merge({})
+        self.assertNotIn("PostToolUse", merged["hooks"])
+        self.assertNotIn("permissions", merged)
+        self.assertNotIn("sandbox", merged)
+
+    def test_sandbox_is_turned_on_but_an_explicit_user_choice_wins(self):
+        self.assertEqual(self.merge({}, sandbox=True)["sandbox"], {"enabled": True})
+        kept = self.merge({"sandbox": {"enabled": False, "network": {"allowedDomains": ["x.io"]}}}, sandbox=True)
+        self.assertEqual(kept["sandbox"], {"enabled": False, "network": {"allowedDomains": ["x.io"]}})
+
+    def test_settings_of_an_unexpected_shape_are_reported_not_merged(self):
+        for settings, expected in (
+                ([], "top level"), ({"permissions": []}, '"permissions"'), ({"permissions": None}, '"permissions"'),
+                ({"permissions": {"deny": "Read(x)"}}, '"permissions.deny"'), ({"sandbox": True}, '"sandbox"'),
+                ({"hooks": []}, '"hooks"'), ({"hooks": {"PreToolUse": {}}}, '"hooks.PreToolUse"'),
+                ({"hooks": {"PreToolUse": ["x"]}}, '"hooks.PreToolUse"')):
+            with self.subTest(settings=settings):
+                self.assertIn(expected, deploy.settings_shape_error(settings))
+        for settings in ({}, {"permissions": {}}, {"permissions": {"allow": ["x"]}, "sandbox": {}, "hooks": {}},
+                         {"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": []}]}}):
+            with self.subTest(settings=settings):
+                self.assertIsNone(deploy.settings_shape_error(settings))
+
+    def test_sandbox_setting_must_be_a_boolean(self):
+        deploy.validate_user_settings({"sandbox": True})
+        with self.assertRaisesRegex(deploy.SettingsError, "sandbox must be true or false"):
+            deploy.validate_user_settings({"sandbox": "yes"})
 
 
 if __name__ == "__main__":

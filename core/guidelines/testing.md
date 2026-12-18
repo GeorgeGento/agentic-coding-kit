@@ -33,7 +33,9 @@ Many unit, fewer integration, fewest E2E.
 ## Practices
 
 - **Tests are part of "done":** implement → test → verify → then commit on request. Never declare new behavior complete with missing or failing tests.
+- **Never weaken a test to get a green run.** Don't delete, skip (`.skip`, `xit`, `#[ignore]`, `@Disabled`), comment out or loosen a failing test or assertion, and don't change an expected value to match what the code now returns, unless the user agreed the old expectation was wrong. A test you can't make pass is reported with its failure, not removed. A diff that removes assertions or adds skips is a finding in every review.
 - **Tests leave no trace.** Every temp file or folder a test or test helper creates is removed when the test ends, **pass or fail**. Name temp entries with a recognisable per-package prefix (e.g. `<project>-<area>-...`). A helper that hands out paths by value puts them under one parent folder of its own and sweeps that parent's stale entries (older than ~1 h, so parallel runs are safe) on first use. **Verify, don't assume:** count the suite's temp entries (by prefix) before and after a run; anything new is a leak. Never fix a leak by clearing the user's temp folder at large: fix the test. Language pitfalls: [rust](languages/rust.md).
+- **Never wipe user or app data to test** (always-on rule): point the app at a throwaway data dir or back the file up first. This rule was written after deleting a user's app DB (sync history + baseline) during boot tests.
 - **Deterministic only:** no reliance on real wall-clock time, randomness, network, or test order. Fake the clock, seed randomness, mock external services, isolate state between tests (fresh fixtures, no shared mutable state).
 - **Name by behavior** ("returns 401 when token missing"); arrange–act–assert; keep each test focused.
 - **Realistic fake data only** — never real PII or production data in fixtures (see [security](security-privacy-logging.md)).
